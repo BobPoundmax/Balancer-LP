@@ -28,6 +28,7 @@ function distanceToBoundary(price: number, lowerPrice: number, upperPrice: numbe
 
 async function runStrategyChecks(prisma: PrismaClient): Promise<void> {
   const strategies = await prisma.strategy.findMany({
+    where: { active: true },
     include: {
       pool: { include: { network: true } },
       positions: { orderBy: { createdAt: 'desc' }, take: 1 },
@@ -78,6 +79,7 @@ async function runStrategyChecks(prisma: PrismaClient): Promise<void> {
 /** Periodic snapshots for future charts: one Snapshot per strategy with latest position (depositValue; positionValue/fees optional). */
 async function runPeriodicSnapshots(prisma: PrismaClient): Promise<void> {
   const strategies = await prisma.strategy.findMany({
+    where: { active: true },
     include: { positions: { orderBy: { createdAt: 'desc' }, take: 1 } },
   });
   let written = 0;

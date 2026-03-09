@@ -3,12 +3,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { WagmiProvider, createConfig, http } from 'wagmi';
 import { mainnet, arbitrum, base, optimism, polygon } from 'wagmi/chains';
-import { injected } from 'wagmi/connectors';
+import { injected, metaMask } from 'wagmi/connectors';
 import type { ReactNode } from 'react';
 
 const config = createConfig({
   chains: [arbitrum, base, optimism, polygon, mainnet],
-  connectors: [injected()],
+  connectors: [metaMask(), injected()],
   transports: {
     [arbitrum.id]: http(),
     [base.id]: http(),

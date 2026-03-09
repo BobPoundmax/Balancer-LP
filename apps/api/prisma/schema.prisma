@@ -89,6 +89,7 @@ model Strategy {
   strategyType    String    // "simple" | "avoid_il"
   avgAssetPrice   Decimal?  @db.Decimal(78, 18)
   executionType   String?   // e.g. "biconomy"
+  active          Boolean   @default(true) // false = stop tracking & rebalance, position stays open
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   positions       Position[]

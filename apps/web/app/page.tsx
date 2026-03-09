@@ -1,9 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { useAccount, useConnect, useDisconnect } from 'wagmi';
+import { useAccount, useConnect, useDisconnect, useReadContract } from 'wagmi';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { parseUnits } from 'viem';
+import { parseUnits, formatUnits } from 'viem';
 import {
   API_BASE,
   getHealth,
@@ -13,9 +13,150 @@ import {
   getPositions,
   createStrategy,
   delegateStrategy,
+  rebalanceStrategy,
+  claimFees,
+  closePosition,
+  stopTrackingStrategy,
 } from '../lib/api';
+import { ERC20_BALANCE_ABI } from '../lib/abis';
 
-type Step = 'connect' | 'network' | 'pool' | 'params' | 'confirm' | 'delegate' | 'position';
+type Step = 'connect' | 'network' | 'pool' | 'params' | 'confirm' | 'delegate';
+
+type StrategyItem = {
+  id: string;
+  active?: boolean;
+  pool?: { token0Symbol: string; token1Symbol: string };
+  rangePercent: number;
+  strategyType: string;
+  latestPosition?: { id: string; tokenId: string };
+  metrics?: {
+    depositValue: number | null;
+    positionValue: number | null;
+    fees: number | null;
+    strategyPnl: number | null;
+    holdBenchmark: number | null;
+    pureIl: number | null;
+    netVsHold: number | null;
+  };
+};
+
+function PositionCard({
+  strategy,
+  onSuccess,
+}: {
+  strategy: StrategyItem;
+  onSuccess: () => void;
+}) {
+  const rebalanceMutation = useMutation({
+    mutationFn: () =>
+      rebalanceStrategy({
+        strategyId: strategy.id,
+        positionId: strategy.latestPosition?.id,
+      }),
+    onSuccess,
+  });
+  const claimFeesMutation = useMutation({
+    mutationFn: () =>
+      claimFees({
+        strategyId: strategy.id,
+        positionId: strategy.latestPosition?.id,
+      }),
+    onSuccess,
+  });
+  const closePositionMutation = useMutation({
+    mutationFn: () =>
+      closePosition({
+        strategyId: strategy.id,
+        positionId: strategy.latestPosition?.id,
+      }),
+    onSuccess,
+  });
+
+  const stopTrackingMutation = useMutation({
+    mutationFn: () => stopTrackingStrategy(strategy.id),
+    onSuccess,
+  });
+
+  const hasPosition = !!strategy.latestPosition?.id;
+  const isActive = strategy.active !== false;
+
+  return (
+    <div className="positionCard">
+      <div className="positionCardHeader">
+        <p>
+          <strong>
+            {strategy.pool?.token0Symbol}/{strategy.pool?.token1Symbol}
+          </strong>{' '}
+          <span className="textMuted">— {strategy.id.slice(0, 8)}…</span>
+        </p>
+        {isActive ? (
+          <button
+            type="button"
+            className="btn btnIcon btnTrash"
+            onClick={() => stopTrackingMutation.mutate()}
+            disabled={stopTrackingMutation.isPending}
+            title="Отключить отслеживание и ребаланс (позиция остаётся открытой)"
+            aria-label="Отключить отслеживание и ребаланс"
+          >
+            {stopTrackingMutation.isPending ? '…' : '🗑'}
+          </button>
+        ) : (
+          <span className="trackingOffBadge" title="Отслеживание отключено">Отключено</span>
+        )}
+      </div>
+      <p className="textMuted">
+        Range: {strategy.rangePercent}% | Type: {strategy.strategyType}
+      </p>
+      {strategy.latestPosition && (
+        <p className="textMuted">Position tokenId: {strategy.latestPosition.tokenId}</p>
+      )}
+      {strategy.metrics && (
+        <div className="metrics">
+          <p>Deposit value: {strategy.metrics.depositValue != null ? strategy.metrics.depositValue : '—'}</p>
+          <p>Position value: {strategy.metrics.positionValue != null ? strategy.metrics.positionValue : '—'}</p>
+          <p>Fees: {strategy.metrics.fees != null ? strategy.metrics.fees : '—'}</p>
+          <p>Strategy PnL: {strategy.metrics.strategyPnl != null ? strategy.metrics.strategyPnl : '—'}</p>
+          <p>Hold benchmark: {strategy.metrics.holdBenchmark != null ? strategy.metrics.holdBenchmark : '—'}</p>
+          <p>Pure IL: {strategy.metrics.pureIl != null ? strategy.metrics.pureIl : '—'}</p>
+          <p>Net vs hold: {strategy.metrics.netVsHold != null ? strategy.metrics.netVsHold : '—'}</p>
+        </div>
+      )}
+      <div className="positionCardActions">
+        <button
+          type="button"
+          className="btn btnSecondary"
+          onClick={() => rebalanceMutation.mutate()}
+          disabled={!hasPosition || rebalanceMutation.isPending}
+        >
+          {rebalanceMutation.isPending ? 'Rebalancing…' : 'Manual Rebalance'}
+        </button>
+        <button
+          type="button"
+          className="btn btnSecondary"
+          onClick={() => claimFeesMutation.mutate()}
+          disabled={!hasPosition || claimFeesMutation.isPending}
+        >
+          {claimFeesMutation.isPending ? 'Claiming…' : 'Claim Fees'}
+        </button>
+        <button
+          type="button"
+          className="btn btnSecondary"
+          onClick={() => closePositionMutation.mutate()}
+          disabled={!hasPosition || closePositionMutation.isPending}
+        >
+          {closePositionMutation.isPending ? 'Closing…' : 'Close Position'}
+        </button>
+      </div>
+      {(rebalanceMutation.isError || claimFeesMutation.isError || closePositionMutation.isError || stopTrackingMutation.isError) && (
+        <p className="textError">
+          {(rebalanceMutation.error ?? claimFeesMutation.error ?? closePositionMutation.error ?? stopTrackingMutation.error) instanceof Error
+            ? (rebalanceMutation.error ?? claimFeesMutation.error ?? closePositionMutation.error ?? stopTrackingMutation.error)!.message
+            : 'Action failed'}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export default function Home() {
   const [step, setStep] = useState<Step>('connect');
@@ -71,7 +212,40 @@ export default function Home() {
   const { data: positions = [] } = useQuery({
     queryKey: ['positions', address],
     queryFn: () => getPositions(address!),
-    enabled: !!address && step === 'position',
+    enabled: !!address && step === 'connect',
+  });
+
+  const paramsBalanceEnabled =
+    step === 'params' &&
+    !!address &&
+    !!selectedPool?.token0Address &&
+    !!selectedPool?.token1Address &&
+    !!selectedPool?.network?.chainId;
+
+  const {
+    data: token0BalanceWei,
+    isPending: token0BalanceLoading,
+    isError: token0BalanceError,
+  } = useReadContract({
+    address: selectedPool?.token0Address as `0x${string}` | undefined,
+    abi: ERC20_BALANCE_ABI,
+    functionName: 'balanceOf',
+    args: address ? [address as `0x${string}`] : undefined,
+    chainId: selectedPool?.network?.chainId,
+    query: { enabled: paramsBalanceEnabled },
+  });
+
+  const {
+    data: token1BalanceWei,
+    isPending: token1BalanceLoading,
+    isError: token1BalanceError,
+  } = useReadContract({
+    address: selectedPool?.token1Address as `0x${string}` | undefined,
+    abi: ERC20_BALANCE_ABI,
+    functionName: 'balanceOf',
+    args: address ? [address as `0x${string}`] : undefined,
+    chainId: selectedPool?.network?.chainId,
+    query: { enabled: paramsBalanceEnabled },
   });
 
   const createMutation = useMutation({
@@ -86,50 +260,62 @@ export default function Home() {
     mutationFn: () => delegateStrategy(createdStrategyId!),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['positions', address] });
-      setStep('position');
+      setStep('connect');
     },
   });
 
   if (step === 'connect') {
     return (
-      <main style={{ padding: 16, fontFamily: 'system-ui' }}>
-        <h1>Balancer LP — Mini App</h1>
+      <main className="app">
+        <h1>Balancer LP</h1>
+        <p className="textMuted">Concentrated liquidity — Mini App</p>
         {!isConnected ? (
-          <>
-            <p>Connect wallet to get started.</p>
-            {(() => {
-              const injectedConnector = connectors.find((c) => c.id === 'injected');
-              if (!injectedConnector) return null;
-              const wallets = [
-                { label: 'MetaMask', id: 'metamask' },
-                { label: 'Trust Wallet', id: 'trust' },
-                { label: 'Phantom', id: 'phantom' },
-              ];
-              return (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 280 }}>
-                  {wallets.map((w) => (
-                    <button
-                      key={w.id}
-                      onClick={() => connect({ connector: injectedConnector })}
-                      disabled={isConnectPending}
-                      style={{ padding: '12px 16px', textAlign: 'left' }}
-                    >
-                      {w.label}
-                    </button>
-                  ))}
-                </div>
-              );
-            })()}
-          </>
+          <div className="card" style={{ marginTop: 24 }}>
+            <p className="textMuted" style={{ marginBottom: 16 }}>Connect wallet to get started.</p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {connectors.map((c) => (
+                <button
+                  key={c.uid}
+                  type="button"
+                  onClick={() => connect({ connector: c })}
+                  disabled={isConnectPending}
+                  className="btn btnSecondary btnBlock"
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </div>
         ) : (
           <>
-            <p>Connected: {address?.slice(0, 6)}...{address?.slice(-4)}</p>
-            <button onClick={() => setStep('network')} style={{ padding: '8px 16px', marginRight: 8 }}>
-              Continue
-            </button>
-            <button onClick={() => disconnect()} style={{ padding: '8px 16px' }}>
-              Disconnect
-            </button>
+            <div className="homeCenter">
+              <button
+                type="button"
+                onClick={() => setStep('network')}
+                className="btn btnPrimary btnCreatePosition"
+              >
+                Create Position
+              </button>
+            </div>
+            <section className="openPositionsSection">
+              <h2>Open Positions</h2>
+              {positions.length === 0 ? (
+                <div className="card">
+                  <p className="textMuted">No positions yet. Create one to get started.</p>
+                </div>
+              ) : (
+                <ul className="cardList">
+                  {positions.map((s: StrategyItem) => (
+                    <li key={s.id}>
+                      <PositionCard
+                        strategy={s}
+                        onSuccess={() => queryClient.invalidateQueries({ queryKey: ['positions', address] })}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </>
         )}
       </main>
@@ -146,82 +332,67 @@ export default function Home() {
     };
 
     return (
-      <main style={{ padding: 16, fontFamily: 'system-ui' }}>
+      <main className="app">
         <h2>Select network</h2>
 
-        {/* Loading: backend check */}
         {healthQuery.isLoading && (
-          <p style={{ marginTop: 8 }}>Checking backend…</p>
+          <p className="textMuted">Checking backend…</p>
         )}
 
-        {/* Loading: networks (only when API is up) */}
         {apiUp && networksLoading && (
-          <p style={{ marginTop: 8 }}>Loading networks…</p>
+          <p className="textMuted">Loading networks…</p>
         )}
 
-        {/* Error: backend unavailable */}
         {healthQuery.isError && (
-          <div style={{ marginTop: 12 }}>
-            <p style={{ color: 'red' }}>
-              Backend unavailable. Check that the API is running and reachable.
-            </p>
-            <p style={{ fontSize: 14, color: '#555', marginTop: 8, wordBreak: 'break-all' }}>
-              API URL: {API_BASE}
-            </p>
+          <div className="errorBox">
+            <p>Backend unavailable. Check that the API is running and reachable.</p>
+            <p className="textMuted" style={{ wordBreak: 'break-all' }}>API URL: {API_BASE}</p>
           </div>
         )}
 
-        {/* Error: networks fetch failed */}
         {apiUp && !networksLoading && networksError && (
-          <div style={{ marginTop: 12 }}>
-            <p style={{ color: 'red' }}>
-              Failed to load networks. The request to the API may have failed or timed out.
-            </p>
-            <p style={{ fontSize: 14, color: '#555', marginTop: 8, wordBreak: 'break-all' }}>
-              API URL: {API_BASE}
-            </p>
+          <div className="errorBox">
+            <p>Failed to load networks. The request may have failed or timed out.</p>
+            <p className="textMuted" style={{ wordBreak: 'break-all' }}>API URL: {API_BASE}</p>
             {networksError instanceof Error && (
-              <p style={{ fontSize: 13, color: '#666', marginTop: 4 }}>{networksError.message}</p>
+              <p className="textMuted">{networksError.message}</p>
             )}
           </div>
         )}
 
-        {/* Empty: no networks */}
         {apiUp && !networksLoading && !networksError && networks.length === 0 && (
-          <p style={{ marginTop: 8 }}>No networks configured yet.</p>
+          <p className="textMuted">No networks configured yet.</p>
         )}
 
-        {/* Success: list networks */}
         {apiUp && !networksLoading && !networksError && networks.length > 0 && (
-          <ul style={{ listStyle: 'none', padding: 0 }}>
+          <ul className="cardList">
             {networks.map((n: any) => (
-              <li key={n.id} style={{ marginBottom: 8 }}>
+              <li key={n.id}>
                 <button
+                  type="button"
+                  className="listItemBtn"
                   onClick={() => {
                     setSelectedChainId(n.chainId);
                     setStep('pool');
                   }}
-                  style={{ padding: '12px 24px', width: '100%', textAlign: 'left' }}
                 >
-                  {n.name} (chainId: {n.chainId})
+                  {n.name} <span className="textMuted">(chainId: {n.chainId})</span>
                 </button>
               </li>
             ))}
           </ul>
         )}
 
-        {showRetry && (
-          <button
-            onClick={handleRetry}
-            disabled={isRetrying}
-            style={{ marginTop: 16, marginRight: 8, padding: '8px 16px' }}
-          >
-            {isRetrying ? 'Retrying…' : 'Retry'}
+        <div className="actionsRow">
+          {showRetry && (
+            <button type="button" onClick={handleRetry} disabled={isRetrying} className="btn btnSecondary">
+              {isRetrying ? 'Retrying…' : 'Retry'}
+            </button>
+          )}
+          <button type="button" onClick={() => setStep('connect')} className="btn btnGhost">
+            Back
           </button>
-        )}
-        <button onClick={() => setStep('connect')} style={{ marginTop: 16 }}>
-          Back
-        </button>
+        </div>
       </main>
     );
   }
@@ -231,86 +402,178 @@ export default function Home() {
       ? pools.filter((p: any) => p.network?.chainId === selectedChainId)
       : pools;
     return (
-      <main style={{ padding: 16, fontFamily: 'system-ui' }}>
+      <main className="app">
         <h2>Select pool</h2>
-        <ul style={{ listStyle: 'none', padding: 0 }}>
+        <ul className="cardList">
           {filtered.map((p: any) => (
-            <li key={p.id} style={{ marginBottom: 8 }}>
+            <li key={p.id}>
               <button
+                type="button"
+                className="listItemBtn"
                 onClick={() => {
                   setSelectedPoolId(p.id);
                   setSelectedPool(p);
                   setStep('params');
                 }}
-                style={{ padding: '12px 24px', width: '100%', textAlign: 'left' }}
               >
-                {p.token0Symbol}/{p.token1Symbol} — {p.feeBps} bps
+                {p.token0Symbol}/{p.token1Symbol} <span className="textMuted">— {p.feeBps} bps</span>
               </button>
             </li>
           ))}
         </ul>
-        <button onClick={() => setStep('network')}>Back</button>
+        <div className="actionsRow">
+          <button type="button" onClick={() => setStep('network')} className="btn btnGhost">Back</button>
+        </div>
       </main>
     );
   }
 
   if (step === 'params') {
     return (
-      <main style={{ padding: 16, fontFamily: 'system-ui' }}>
+      <main className="app">
         <h2>Strategy parameters</h2>
-        <div style={{ marginBottom: 12 }}>
-          <label>Range % </label>
-          <input
-            type="number"
-            value={rangePercent}
-            onChange={(e) => setRangePercent(e.target.value)}
-            step="0.1"
-            min="0.1"
-          />
-        </div>
-        <div style={{ marginBottom: 12 }}>
-          <label>Strategy </label>
-          <select
-            value={strategyType}
-            onChange={(e) => setStrategyType(e.target.value as 'simple' | 'avoid_il')}
-          >
-            <option value="simple">Simple rebalance</option>
-            <option value="avoid_il">Avoid IL</option>
-          </select>
-        </div>
-        {strategyType === 'avoid_il' && (
-          <div style={{ marginBottom: 12 }}>
-            <label>Avg asset price (optional) </label>
+        <div className="card">
+          <div className="inputGroup">
+            <label>Range %</label>
             <input
               type="number"
-              value={avgAssetPrice}
-              onChange={(e) => setAvgAssetPrice(e.target.value)}
-              placeholder="optional"
+              value={rangePercent}
+              onChange={(e) => setRangePercent(e.target.value)}
+              step="0.1"
+              min="0.1"
             />
           </div>
-        )}
-        <div style={{ marginBottom: 12 }}>
-          <label>Asset amount </label>
-          <input
-            type="string"
-            value={assetAmount}
-            onChange={(e) => setAssetAmount(e.target.value)}
-            placeholder="0"
-          />
+          <div className="inputGroup">
+            <label>Strategy</label>
+            <select
+              value={strategyType}
+              onChange={(e) => setStrategyType(e.target.value as 'simple' | 'avoid_il')}
+            >
+              <option value="simple">Simple rebalance</option>
+              <option value="avoid_il">Avoid IL</option>
+            </select>
+          </div>
+          {strategyType === 'avoid_il' && (
+            <div className="inputGroup">
+              <label>Avg asset price (optional)</label>
+              <input
+                type="number"
+                value={avgAssetPrice}
+                onChange={(e) => setAvgAssetPrice(e.target.value)}
+                placeholder="optional"
+              />
+            </div>
+          )}
+          <div className="inputGroup">
+            <label>Asset amount</label>
+            <p className="textMuted" style={{ marginBottom: 6 }}>
+              Balance: {token0BalanceError ? '—' : token0BalanceLoading ? '…' : formatUnits(token0BalanceWei ?? BigInt(0), 18)}
+            </p>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input
+                type="string"
+                inputMode="decimal"
+                value={assetAmount}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  try {
+                    const enteredWei = parseUnits(raw === '' ? '0' : raw, 18);
+                    if (token0BalanceWei != null && enteredWei > token0BalanceWei) {
+                      setAssetAmount(formatUnits(token0BalanceWei, 18));
+                      return;
+                    }
+                  } catch {
+                    /* invalid number, allow typing */
+                  }
+                  setAssetAmount(raw);
+                }}
+                placeholder="0"
+                style={{ flex: 1 }}
+              />
+              <button
+                type="button"
+                className="btn btnSecondary"
+                onClick={() => {
+                  if (token0BalanceWei !== undefined) setAssetAmount(formatUnits(token0BalanceWei, 18));
+                }}
+                disabled={token0BalanceError || token0BalanceWei === undefined || token0BalanceWei === BigInt(0)}
+              >
+                Max
+              </button>
+            </div>
+            {(() => {
+              try {
+                if (token0BalanceWei != null && assetAmount !== '' && parseUnits(assetAmount || '0', 18) > token0BalanceWei) {
+                  return <p className="textError" style={{ marginTop: 6 }}>Amount exceeds balance</p>;
+                }
+              } catch {}
+              return null;
+            })()}
+          </div>
+          <div className="inputGroup">
+            <label>Stable amount</label>
+            <p className="textMuted" style={{ marginBottom: 6 }}>
+              Balance: {token1BalanceError ? '—' : token1BalanceLoading ? '…' : formatUnits(token1BalanceWei ?? BigInt(0), 6)}
+            </p>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input
+                type="string"
+                inputMode="decimal"
+                value={stableAmount}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  try {
+                    const enteredWei = parseUnits(raw === '' ? '0' : raw, 6);
+                    if (token1BalanceWei != null && enteredWei > token1BalanceWei) {
+                      setStableAmount(formatUnits(token1BalanceWei, 6));
+                      return;
+                    }
+                  } catch {
+                    /* invalid number, allow typing */
+                  }
+                  setStableAmount(raw);
+                }}
+                placeholder="0"
+                style={{ flex: 1 }}
+              />
+              <button
+                type="button"
+                className="btn btnSecondary"
+                onClick={() => {
+                  if (token1BalanceWei !== undefined) setStableAmount(formatUnits(token1BalanceWei, 6));
+                }}
+                disabled={token1BalanceError || token1BalanceWei === undefined || token1BalanceWei === BigInt(0)}
+              >
+                Max
+              </button>
+            </div>
+            {(() => {
+              try {
+                if (token1BalanceWei != null && stableAmount !== '' && parseUnits(stableAmount || '0', 6) > token1BalanceWei) {
+                  return <p className="textError" style={{ marginTop: 6 }}>Amount exceeds balance</p>;
+                }
+              } catch {}
+              return null;
+            })()}
+          </div>
         </div>
-        <div style={{ marginBottom: 12 }}>
-          <label>Stable amount </label>
-          <input
-            type="string"
-            value={stableAmount}
-            onChange={(e) => setStableAmount(e.target.value)}
-            placeholder="0"
-          />
+        <div className="actionsRow">
+          <button
+            type="button"
+            onClick={() => setStep('confirm')}
+            className="btn btnPrimary"
+            disabled={(() => {
+              try {
+                if (token0BalanceWei != null && assetAmount !== '' && parseUnits(assetAmount || '0', 18) > token0BalanceWei) return true;
+                if (token1BalanceWei != null && stableAmount !== '' && parseUnits(stableAmount || '0', 6) > token1BalanceWei) return true;
+              } catch {}
+              return false;
+            })()}
+          >
+            Next
+          </button>
+          <button type="button" onClick={() => setStep('pool')} className="btn btnGhost">Back</button>
         </div>
-        <button onClick={() => setStep('confirm')} style={{ marginRight: 8 }}>
-          Next
-        </button>
-        <button onClick={() => setStep('pool')}>Back</button>
       </main>
     );
   }
@@ -318,39 +581,52 @@ export default function Home() {
   if (step === 'confirm') {
     const price = poolPrice?.price ?? null;
     return (
-      <main style={{ padding: 16, fontFamily: 'system-ui' }}>
+      <main className="app">
         <h2>Confirm strategy</h2>
-        <p>Pool: {selectedPool?.token0Symbol}/{selectedPool?.token1Symbol} ({selectedPool?.feeBps} bps)</p>
-        <p>Range: {rangePercent}%</p>
-        <p>Current price: {price != null ? price : '—'}</p>
-        <p>Deposit: asset {assetAmount || '0'}, stable {stableAmount || '0'}</p>
-        <button
-          onClick={() => {
-            if (!address || !selectedPoolId) return;
-            // Token0 = asset (18 decimals), token1 = stable/USDC (6 decimals). Pass wei for batched approve+mint.
-            const amount0Wei = parseUnits(assetAmount || '0', 18);
-            const amount1Wei = parseUnits(stableAmount || '0', 6);
-            createMutation.mutate({
-              walletAddress: address,
-              poolId: selectedPoolId,
-              rangePercent: parseFloat(rangePercent) || 1,
-              strategyType,
-              avgAssetPrice: avgAssetPrice ? parseFloat(avgAssetPrice) : undefined,
-              assetAmount: assetAmount || undefined,
-              stableAmount: stableAmount || undefined,
-              amount0Desired: amount0Wei.toString(),
-              amount1Desired: amount1Wei.toString(),
-            });
-          }}
-          disabled={createMutation.isPending || !address}
-        >
-          {createMutation.isPending ? 'Creating…' : 'Create strategy'}
-        </button>
-        <button onClick={() => setStep('params')} style={{ marginLeft: 8 }}>
-          Back
-        </button>
+        <div className="card">
+          <p><strong>Pool:</strong> {selectedPool?.token0Symbol}/{selectedPool?.token1Symbol} <span className="textMuted">({selectedPool?.feeBps} bps)</span></p>
+          <p><strong>Range:</strong> {rangePercent}%</p>
+          <p><strong>Current price:</strong> {price != null ? price : '—'}</p>
+          <p><strong>Deposit:</strong> asset {assetAmount || '0'}, stable {stableAmount || '0'}</p>
+        </div>
+        <div className="actionsRow">
+          <button
+            type="button"
+            className="btn btnPrimary"
+            onClick={() => {
+              if (!address || !selectedPoolId) return;
+              const amount0Wei = parseUnits(assetAmount || '0', 18);
+              const amount1Wei = parseUnits(stableAmount || '0', 6);
+              createMutation.mutate({
+                walletAddress: address,
+                poolId: selectedPoolId,
+                rangePercent: parseFloat(rangePercent) || 1,
+                strategyType,
+                avgAssetPrice: avgAssetPrice ? parseFloat(avgAssetPrice) : undefined,
+                assetAmount: assetAmount || undefined,
+                stableAmount: stableAmount || undefined,
+                amount0Desired: amount0Wei.toString(),
+                amount1Desired: amount1Wei.toString(),
+              });
+            }}
+            disabled={
+              createMutation.isPending ||
+              !address ||
+              (() => {
+                try {
+                  if (token0BalanceWei != null && assetAmount !== '' && parseUnits(assetAmount || '0', 18) > token0BalanceWei) return true;
+                  if (token1BalanceWei != null && stableAmount !== '' && parseUnits(stableAmount || '0', 6) > token1BalanceWei) return true;
+                } catch {}
+                return false;
+              })()
+            }
+          >
+            {createMutation.isPending ? 'Creating…' : 'Create strategy'}
+          </button>
+          <button type="button" onClick={() => setStep('params')} className="btn btnGhost">Back</button>
+        </div>
         {createMutation.isError && (
-          <p style={{ color: 'red' }}>{(createMutation.error as Error).message}</p>
+          <p className="textError">{(createMutation.error as Error).message}</p>
         )}
       </main>
     );
@@ -358,63 +634,34 @@ export default function Home() {
 
   if (step === 'delegate') {
     return (
-      <main style={{ padding: 16, fontFamily: 'system-ui' }}>
+      <main className="app">
         <h2>Approve automated rebalancing</h2>
-        <p>Allow the bot to rebalance this strategy when price leaves the range. You sign once; rebalances run automatically.</p>
-        <button
-          onClick={() => delegateMutation.mutate()}
-          disabled={delegateMutation.isPending || !createdStrategyId}
-        >
-          {delegateMutation.isPending ? 'Saving…' : 'Approve automated rebalancing'}
-        </button>
-        <button onClick={() => { queryClient.invalidateQueries({ queryKey: ['positions', address] }); setStep('position'); }} style={{ marginLeft: 8 }}>
-          Skip (view positions)
-        </button>
+        <div className="card">
+          <p className="textMuted">Allow the bot to rebalance this strategy when price leaves the range. You sign once; rebalances run automatically.</p>
+        </div>
+        <div className="actionsRow">
+          <button
+            type="button"
+            className="btn btnPrimary"
+            onClick={() => delegateMutation.mutate()}
+            disabled={delegateMutation.isPending || !createdStrategyId}
+          >
+            {delegateMutation.isPending ? 'Saving…' : 'Approve automated rebalancing'}
+          </button>
+          <button
+            type="button"
+            className="btn btnSecondary"
+            onClick={() => { queryClient.invalidateQueries({ queryKey: ['positions', address] }); setStep('connect'); }}
+          >
+            Skip (view positions)
+          </button>
+        </div>
         {delegateMutation.isError && (
-          <p style={{ color: 'red' }}>{(delegateMutation.error as Error).message}</p>
+          <p className="textError">{(delegateMutation.error as Error).message}</p>
         )}
       </main>
     );
   }
 
-  // step === 'position'
-  return (
-    <main style={{ padding: 16, fontFamily: 'system-ui' }}>
-      <h2>Positions</h2>
-      {positions.length === 0 ? (
-        <p>No strategies yet. Create one from the flow.</p>
-      ) : (
-        <ul style={{ listStyle: 'none', padding: 0 }}>
-          {positions.map((s: {
-            id: string;
-            pool?: { token0Symbol: string; token1Symbol: string };
-            rangePercent: number;
-            strategyType: string;
-            latestPosition?: { tokenId: string };
-            metrics?: { depositValue: number | null; positionValue: number | null; fees: number | null; strategyPnl: number | null; holdBenchmark: number | null; pureIl: number | null; netVsHold: number | null };
-          }) => (
-            <li key={s.id} style={{ border: '1px solid #ccc', padding: 12, marginBottom: 8 }}>
-              <p>Strategy {s.id.slice(0, 8)}… — {s.pool?.token0Symbol}/{s.pool?.token1Symbol}</p>
-              <p>Range: {s.rangePercent}% | Type: {s.strategyType}</p>
-              {s.latestPosition && <p>Position tokenId: {s.latestPosition.tokenId}</p>}
-              {s.metrics && (
-                <div style={{ marginTop: 8, fontSize: 14 }}>
-                  <p>Deposit value: {s.metrics.depositValue != null ? s.metrics.depositValue : '—'}</p>
-                  <p>Position value: {s.metrics.positionValue != null ? s.metrics.positionValue : '—'}</p>
-                  <p>Fees: {s.metrics.fees != null ? s.metrics.fees : '—'}</p>
-                  <p>Strategy PnL: {s.metrics.strategyPnl != null ? s.metrics.strategyPnl : '—'}</p>
-                  <p>Hold benchmark: {s.metrics.holdBenchmark != null ? s.metrics.holdBenchmark : '—'}</p>
-                  <p>Pure IL: {s.metrics.pureIl != null ? s.metrics.pureIl : '—'}</p>
-                  <p>Net vs hold: {s.metrics.netVsHold != null ? s.metrics.netVsHold : '—'}</p>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      <button onClick={() => { setStep('connect'); setSelectedChainId(null); setSelectedPoolId(null); setSelectedPool(null); }}>
-        Start over
-      </button>
-    </main>
-  );
+  return null;
 }

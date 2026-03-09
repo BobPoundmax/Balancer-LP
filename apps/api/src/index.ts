@@ -4,6 +4,8 @@ import { PrismaClient } from '@prisma/client';
 import {
   addMintFirstPositionJob,
   addRebalanceJob,
+  addClaimFeesJob,
+  addClosePositionJob,
   addStrategyCheckJob,
 } from './queues.js';
 import { STRATEGY_TYPES } from '@balancer-lp/shared';
@@ -156,6 +158,7 @@ server.get<{ Querystring: { wallet: string } }>('/api/positions', async (req, re
       rangePercent: Number(s.rangePercent),
       strategyType: s.strategyType,
       avgAssetPrice: s.avgAssetPrice != null ? Number(s.avgAssetPrice) : null,
+      active: s.active,
       latestPosition: pos ?? null,
       createdAt: s.createdAt,
       metrics: {
@@ -272,6 +275,75 @@ server.post<{
   if (!posId) return reply.status(400).send({ error: 'No position for this strategy; provide positionId or create strategy first' });
   const jobId = await addRebalanceJob(strategyId, posId, reason);
   return { jobId, message: 'Rebalance job enqueued' };
+});
+
+server.post<{
+  Body: { strategyId: string; positionId?: string };
+}>('/api/strategy/claim-fees', async (req, reply) => {
+  const { strategyId, positionId } = req.body;
+  if (!strategyId) return reply.status(400).send({ error: 'strategyId is required' });
+  const strategy = await prisma.strategy.findUnique({
+    where: { id: strategyId },
+    include: { positions: { orderBy: { createdAt: 'desc' }, take: 1 } },
+  });
+  if (!strategy) return reply.status(404).send({ error: 'Strategy not found' });
+  const posId = positionId ?? strategy.positions[0]?.id;
+  if (!posId) return reply.status(400).send({ error: 'No position for this strategy' });
+  const jobId = await addClaimFeesJob(strategyId, posId);
+  return { jobId, message: 'Claim fees job enqueued' };
+});
+
+server.post<{
+  Body: { strategyId: string; positionId?: string };
+}>('/api/strategy/close-position', async (req, reply) => {
+  const { strategyId, positionId } = req.body;
+  if (!strategyId) return reply.status(400).send({ error: 'strategyId is required' });
+  const strategy = await prisma.strategy.findUnique({
+    where: { id: strategyId },
+    include: { positions: { orderBy: { createdAt: 'desc' }, take: 1 } },
+  });
+  if (!strategy) return reply.status(404).send({ error: 'Strategy not found' });
+  const posId = positionId ?? strategy.positions[0]?.id;
+  if (!posId) return reply.status(400).send({ error: 'No position for this strategy' });
+  const jobId = await addClosePositionJob(strategyId, posId);
+  return { jobId, message: 'Close position job enqueued' };
+});
+
+server.post<{ Body: { strategyId: string } }>('/api/strategy/stop-tracking', async (req, reply) => {
+  const { strategyId } = req.body;
+  if (!strategyId) return reply.status(400).send({ error: 'strategyId is required' });
+  const strategy = await prisma.strategy.findUnique({ where: { id: strategyId } });
+  if (!strategy) return reply.status(404).send({ error: 'Strategy not found' });
+
+  try {
+    await prisma.strategy.update({
+      where: { id: strategyId },
+      data: { active: false },
+    });
+  } catch (err: any) {
+    const msg = err?.message ?? String(err);
+    const isMissingColumn = /column.*"active".*does not exist|Unknown column 'active'|does not exist/i.test(msg) || err?.code === 'P2010';
+    if (isMissingColumn) {
+      try {
+        await prisma.$executeRawUnsafe(
+          `ALTER TABLE "Strategy" ADD COLUMN IF NOT EXISTS "active" BOOLEAN NOT NULL DEFAULT true`
+        );
+        await prisma.strategy.update({
+          where: { id: strategyId },
+          data: { active: false },
+        });
+      } catch (alterErr: any) {
+        server.log.error(alterErr);
+        return reply.status(500).send({
+          error: 'Failed to update strategy. Run database migration: npx prisma migrate deploy',
+        });
+      }
+    } else {
+      server.log.error(err);
+      return reply.status(500).send({ error: msg || 'Failed to stop tracking' });
+    }
+  }
+  return { ok: true, message: 'Tracking and rebalance disabled; position remains open' };
 });
 
 server.post<{ Params: { strategyId: string }; Body: { signedMessage?: string; delegationPayload?: string } }>(

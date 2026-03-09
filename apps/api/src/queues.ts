@@ -35,12 +35,29 @@ export type RebalanceJobData = {
   reason?: string;
 };
 
+export type ClaimFeesJobData = {
+  type: 'claim_fees';
+  strategyId: string;
+  positionId: string;
+};
+
+export type ClosePositionJobData = {
+  type: 'close_position';
+  strategyId: string;
+  positionId: string;
+};
+
 export type StrategyCheckJobData = {
   type: 'strategy_check';
   strategyId: string;
 };
 
-export type LPJobData = MintFirstPositionJobData | RebalanceJobData | StrategyCheckJobData;
+export type LPJobData =
+  | MintFirstPositionJobData
+  | RebalanceJobData
+  | ClaimFeesJobData
+  | ClosePositionJobData
+  | StrategyCheckJobData;
 
 export async function addMintFirstPositionJob(
   strategyId: string,
@@ -66,6 +83,24 @@ export async function addRebalanceJob(
     strategyId,
     positionId,
     reason,
+  });
+  return job.id ?? '';
+}
+
+export async function addClaimFeesJob(strategyId: string, positionId: string): Promise<string> {
+  const job = await lpQueue.add('claim_fees', {
+    type: 'claim_fees',
+    strategyId,
+    positionId,
+  });
+  return job.id ?? '';
+}
+
+export async function addClosePositionJob(strategyId: string, positionId: string): Promise<string> {
+  const job = await lpQueue.add('close_position', {
+    type: 'close_position',
+    strategyId,
+    positionId,
   });
   return job.id ?? '';
 }

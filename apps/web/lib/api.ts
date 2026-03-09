@@ -83,3 +83,60 @@ export async function delegateStrategy(
   if (!r.ok) throw new Error('Failed to record delegation');
   return r.json();
 }
+
+export async function rebalanceStrategy(body: {
+  strategyId: string;
+  positionId?: string;
+  reason?: string;
+}) {
+  const r = await fetch(`${API_BASE}/api/strategy/rebalance`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getTelegramInitDataHeader() },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.error ?? 'Failed to trigger rebalance');
+  }
+  return r.json();
+}
+
+export async function claimFees(body: { strategyId: string; positionId?: string }) {
+  const r = await fetch(`${API_BASE}/api/strategy/claim-fees`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getTelegramInitDataHeader() },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.error ?? 'Failed to trigger claim fees');
+  }
+  return r.json();
+}
+
+export async function closePosition(body: { strategyId: string; positionId?: string }) {
+  const r = await fetch(`${API_BASE}/api/strategy/close-position`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getTelegramInitDataHeader() },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.error ?? 'Failed to trigger close position');
+  }
+  return r.json();
+}
+
+/** Stop tracking and rebalancing for this strategy; position stays open on-chain. */
+export async function stopTrackingStrategy(strategyId: string) {
+  const r = await fetch(`${API_BASE}/api/strategy/stop-tracking`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getTelegramInitDataHeader() },
+    body: JSON.stringify({ strategyId }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.error ?? 'Failed to stop tracking');
+  }
+  return r.json();
+}
