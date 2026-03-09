@@ -50,6 +50,8 @@ npm run db:seed
 
 Seed creates networks (Arbitrum, Base, Optimism, Polygon) and pools (WETH/USDC, WBTC/USDC × fee 500/3000/10000 bps per network).
 
+**After changing the Prisma schema** (e.g. adding a field like `Strategy.active`): run `npm run db:generate`, then `npm run db:migrate` if you added a migration. If you see `Unknown argument 'active'` (or similar), stop all services (API, workers), run `npm run db:generate`, then start again so the new client is loaded.
+
 ### Start all services (Windows)
 
 Run from the repo root:

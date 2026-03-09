@@ -128,6 +128,7 @@ server.get<{ Querystring: { wallet: string } }>('/api/positions', async (req, re
     where: { address: { equals: walletAddress, mode: 'insensitive' } },
     include: {
       strategies: {
+        where: { active: true },
         include: {
           pool: { include: { network: { select: { chainId: true, name: true } } } },
           positions: { orderBy: { createdAt: 'desc' }, take: 1 },
