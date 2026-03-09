@@ -1,7 +1,7 @@
 # Dependencies
 node_modules/
 
-# Env and secrets
+# Env and secrets (use .env for local data; do not commit)
 .env
 .env.local
 .env.*.local
