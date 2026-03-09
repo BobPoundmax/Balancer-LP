@@ -73,6 +73,8 @@ From repo root:
 - **API:** http://localhost:3001  
 - **Web (Mini App):** http://localhost:3000
 
+The Mini App calls the API using `NEXT_PUBLIC_API_URL`. For local dev this should be `http://localhost:3001`. Copy `apps/web/.env.example` to `apps/web/.env.local` and set `NEXT_PUBLIC_API_URL="http://localhost:3001"` (the app also defaults to this if the variable is unset).
+
 ### Wallets (Trust Wallet, Phantom, etc.)
 
 - In the Mini App, use the **“Browser wallet (MetaMask, Trust Wallet, Phantom, etc.)”** button.
