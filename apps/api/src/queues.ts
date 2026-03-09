@@ -23,6 +23,9 @@ export const lpQueue = new Queue(LP_QUEUE_NAME, {
 export type MintFirstPositionJobData = {
   type: 'mint_first_position';
   strategyId: string;
+  /** Token amounts in wei for initial mint (used for batched approve + mint). */
+  amount0Desired?: string;
+  amount1Desired?: string;
 };
 
 export type RebalanceJobData = {
@@ -39,8 +42,17 @@ export type StrategyCheckJobData = {
 
 export type LPJobData = MintFirstPositionJobData | RebalanceJobData | StrategyCheckJobData;
 
-export async function addMintFirstPositionJob(strategyId: string): Promise<string> {
-  const job = await lpQueue.add('mint_first_position', { type: 'mint_first_position', strategyId });
+export async function addMintFirstPositionJob(
+  strategyId: string,
+  amount0Desired?: string,
+  amount1Desired?: string
+): Promise<string> {
+  const job = await lpQueue.add('mint_first_position', {
+    type: 'mint_first_position',
+    strategyId,
+    amount0Desired: amount0Desired ?? undefined,
+    amount1Desired: amount1Desired ?? undefined,
+  });
   return job.id ?? '';
 }
 

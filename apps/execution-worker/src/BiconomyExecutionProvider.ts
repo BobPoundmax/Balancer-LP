@@ -8,7 +8,7 @@
  */
 
 import { SessionFileStorage } from '@biconomy/session-file-storage';
-import type { ExecutionProvider } from './ExecutionProvider.js';
+import type { ExecutionProvider, TransactionRequest } from './ExecutionProvider.js';
 import { StubExecutionProvider } from './ExecutionProvider.js';
 
 const bundlerUrl =
@@ -31,9 +31,13 @@ function clientCacheKey(chainId: number, accountAddress: string): string {
   return `${chainId}:${accountAddress.toLowerCase()}`;
 }
 
-/** Session smart account instance: sendTransaction then waitForTxHash to get tx hash */
+/** Session smart account instance: sendTransaction (single or batch) then waitForTxHash */
 interface SessionSmartAccount {
-  sendTransaction(tx: { to: `0x${string}`; data: `0x${string}`; value?: bigint }): Promise<{
+  sendTransaction(
+    txOrTxs:
+      | { to: `0x${string}`; data: `0x${string}`; value?: bigint }
+      | { to: `0x${string}`; data: `0x${string}`; value?: bigint }[]
+  ): Promise<{
     waitForTxHash(): Promise<{ transactionHash: string }>;
   }>;
 }
@@ -104,6 +108,40 @@ class BiconomyExecutionProvider implements ExecutionProvider {
         chainId: params.chainId,
         to: params.to,
         from: params.from,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
+  }
+
+  async submitBatch(params: {
+    chainId: number;
+    from: string;
+    transactions: TransactionRequest[];
+  }): Promise<{ txHash: string }> {
+    if (!params.from || !params.transactions.length) {
+      console.warn('[Biconomy] submitBatch: missing from or empty transactions, falling back to stub');
+      return this.stub.submitBatch!(params);
+    }
+
+    try {
+      const smartAccount = await this.getOrCreateClient(params.chainId, params.from);
+      const txs = params.transactions.map((t) => ({
+        to: t.to as `0x${string}`,
+        data: (t.data || '0x') as `0x${string}`,
+        value: t.value ?? 0n,
+      }));
+      const userOpResponse = await smartAccount.sendTransaction(txs);
+      const { transactionHash } = await userOpResponse.waitForTxHash();
+      if (!transactionHash) {
+        throw new Error('Biconomy waitForTxHash did not return transactionHash');
+      }
+      return { txHash: transactionHash };
+    } catch (err) {
+      console.error('[Biconomy] submitBatch failed', {
+        chainId: params.chainId,
+        from: params.from,
+        count: params.transactions.length,
         error: err instanceof Error ? err.message : String(err),
       });
       throw err;

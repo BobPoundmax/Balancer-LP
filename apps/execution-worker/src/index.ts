@@ -9,6 +9,7 @@ import { Worker, Job } from 'bullmq';
 import { JsonRpcProvider } from 'ethers';
 import { PrismaClient } from 'api/prisma';
 import { createBiconomyOrStubProvider } from './BiconomyExecutionProvider.js';
+import { encodeApprove } from '@balancer-lp/blockchain';
 import {
   getPosition,
   buildDecreaseLiquidityCalldata,
@@ -76,12 +77,33 @@ async function processMintFirstPosition(job: Job, strategyId: string): Promise<v
     recipient,
   };
   const mintData = buildMintCalldata(ctx, lowerTick, upperTick, amount0Desired, amount1Desired, deadline);
-  const { txHash } = await executionProvider.submitTransaction({
-    chainId: network.chainId,
-    to: network.nonfungiblePositionManagerAddress,
-    data: mintData,
-    from: recipient,
-  });
+
+  // Batched approve + mint: one userOp does approve(token0), approve(token1), mint() so user does not sign approve in Mini App.
+  const submitBatch = executionProvider.submitBatch;
+  let txHash: string;
+  if (submitBatch) {
+    const approve0 = encodeApprove(network.nonfungiblePositionManagerAddress, amount0Desired);
+    const approve1 = encodeApprove(network.nonfungiblePositionManagerAddress, amount1Desired);
+    const result = await submitBatch({
+      chainId: network.chainId,
+      from: recipient,
+      transactions: [
+        { to: pool.token0Address, data: approve0 },
+        { to: pool.token1Address, data: approve1 },
+        { to: network.nonfungiblePositionManagerAddress, data: mintData },
+      ],
+    });
+    txHash = result.txHash;
+  } else {
+    const result = await executionProvider.submitTransaction({
+      chainId: network.chainId,
+      to: network.nonfungiblePositionManagerAddress,
+      data: mintData,
+      from: recipient,
+    });
+    txHash = result.txHash;
+  }
+
   const provider = new JsonRpcProvider(network.rpcUrl);
   const receipt = await provider.waitForTransaction(txHash);
   if (!receipt) throw new Error(`Mint tx ${txHash} not mined`);

@@ -1,6 +1,13 @@
+export interface TransactionRequest {
+  to: string;
+  data: string;
+  value?: bigint;
+}
+
 /**
  * Abstraction for signing and submitting transactions (relayer or smart wallet).
  * MVP: stub; then Biconomy adapter.
+ * submitBatch: optional; used for batched approve + mint in one userOp (Biconomy).
  */
 export interface ExecutionProvider {
   submitTransaction(params: {
@@ -9,6 +16,13 @@ export interface ExecutionProvider {
     data: string;
     value?: bigint;
     from?: string;
+  }): Promise<{ txHash: string }>;
+
+  /** Submit multiple calls in one userOp (e.g. approve token0, approve token1, mint). Returns single txHash for the batch. */
+  submitBatch?(params: {
+    chainId: number;
+    from: string;
+    transactions: TransactionRequest[];
   }): Promise<{ txHash: string }>;
 }
 
@@ -28,6 +42,19 @@ export class StubExecutionProvider implements ExecutionProvider {
       to: params.to,
       dataLength: params.data?.length ?? 0,
       from: params.from,
+    });
+    return { txHash: '0x' + '0'.repeat(64) };
+  }
+
+  async submitBatch(params: {
+    chainId: number;
+    from: string;
+    transactions: TransactionRequest[];
+  }): Promise<{ txHash: string }> {
+    console.log('[StubExecutionProvider] submitBatch', {
+      chainId: params.chainId,
+      from: params.from,
+      count: params.transactions.length,
     });
     return { txHash: '0x' + '0'.repeat(64) };
   }

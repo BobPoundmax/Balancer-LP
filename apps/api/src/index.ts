@@ -41,7 +41,7 @@ server.get<{
   if (feeTier != null && !Number.isNaN(feeTier)) where.feeBps = feeTier;
   const pools = await prisma.pool.findMany({
     where: Object.keys(where).length ? where : undefined,
-    include: { network: { select: { chainId: true, name: true } } },
+    include: { network: { select: { chainId: true, name: true, nonfungiblePositionManagerAddress: true } } },
     orderBy: [{ network: { chainId: 'asc' } }, { feeBps: 'asc' }],
   });
   return pools;
@@ -135,9 +135,12 @@ server.post<{
     avgAssetPrice?: number;
     assetAmount?: string;
     stableAmount?: string;
+    /** Token amounts in wei (for mint first position; enables batched approve+mint). */
+    amount0Desired?: string;
+    amount1Desired?: string;
   };
 }>('/api/strategy/create', async (req, reply) => {
-  const { walletAddress, poolId, rangePercent, strategyType, avgAssetPrice } = req.body;
+  const { walletAddress, poolId, rangePercent, strategyType, avgAssetPrice, amount0Desired, amount1Desired } = req.body;
   if (!walletAddress || !poolId || rangePercent == null || !strategyType) {
     return reply.status(400).send({
       error: 'walletAddress, poolId, rangePercent, strategyType are required',
@@ -170,7 +173,7 @@ server.post<{
     include: { pool: { include: { network: true } } },
   });
 
-  const jobId = await addMintFirstPositionJob(strategy.id);
+  const jobId = await addMintFirstPositionJob(strategy.id, amount0Desired, amount1Desired);
   return reply.status(201).send({
     strategy: {
       id: strategy.id,

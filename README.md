@@ -9,6 +9,7 @@ Telegram Mini App + backend for automated management of **Uniswap v3 concentrate
 - **Networks (MVP):** Arbitrum, Base, Optimism, Polygon.
 - **Pools (MVP):** ETH/USDC, WETH/USDC, WBTC/USDC; fee tiers 500, 3000, 10000 bps.
 - **Execution:** Biconomy (smart account + session); user signs in-app once, rebalances run automatically.
+- **Token approval:** Batched in the execution worker: the first-position mint job sends one userOp that does `approve` (token0), `approve` (token1), then `mint`. The user does not sign separate approve txs in the Mini App; they only create the strategy (with amounts) and delegate.
 
 ## Stack
 

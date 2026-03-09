@@ -29,3 +29,6 @@ export {
 } from './swap-router.js';
 export type { ExactInputSingleParams } from './swap-router.js';
 export { SWAP_ROUTER_ABI } from './abis/swap-router.js';
+
+// ERC20 (approve for NPM before mint)
+export { encodeApprove } from './erc20.js';

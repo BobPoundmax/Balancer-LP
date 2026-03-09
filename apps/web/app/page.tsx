@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useAccount, useConnect, useDisconnect } from 'wagmi';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { parseUnits } from 'viem';
 import {
   getNetworks,
   getPools,
@@ -228,6 +229,9 @@ export default function Home() {
         <button
           onClick={() => {
             if (!address || !selectedPoolId) return;
+            // Token0 = asset (18 decimals), token1 = stable/USDC (6 decimals). Pass wei for batched approve+mint.
+            const amount0Wei = parseUnits(assetAmount || '0', 18);
+            const amount1Wei = parseUnits(stableAmount || '0', 6);
             createMutation.mutate({
               walletAddress: address,
               poolId: selectedPoolId,
@@ -236,6 +240,8 @@ export default function Home() {
               avgAssetPrice: avgAssetPrice ? parseFloat(avgAssetPrice) : undefined,
               assetAmount: assetAmount || undefined,
               stableAmount: stableAmount || undefined,
+              amount0Desired: amount0Wei.toString(),
+              amount1Desired: amount1Wei.toString(),
             });
           }}
           disabled={createMutation.isPending || !address}

@@ -39,6 +39,9 @@ export async function createStrategy(body: {
   avgAssetPrice?: number;
   assetAmount?: string;
   stableAmount?: string;
+  /** Token amounts in wei for initial mint (enables batched approve+mint in worker). */
+  amount0Desired?: string;
+  amount1Desired?: string;
 }) {
   const r = await fetch(`${API_BASE}/api/strategy/create`, {
     method: 'POST',
