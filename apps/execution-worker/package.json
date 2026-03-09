@@ -12,9 +12,12 @@
     "api": "*",
     "@balancer-lp/blockchain": "*",
     "@balancer-lp/shared": "*",
+    "@biconomy/account": "^4.5.0",
+    "@biconomy/session-file-storage": "^1.0.0",
     "bullmq": "^5.0.0",
     "dotenv": "^16.3.0",
-    "ethers": "^6.9.0"
+    "ethers": "^6.9.0",
+    "viem": "^2.0.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

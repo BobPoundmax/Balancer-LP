@@ -28,6 +28,7 @@ Telegram Mini App + backend for automated management of **Uniswap v3 concentrate
    - `DATABASE_URL` (e.g. `postgresql://user:password@localhost:5432/balancer_lp`)
    - `REDIS_URL` (e.g. `redis://localhost:6379`)
    - Optionally: `ARBITRUM_RPC_URL`, `BASE_RPC_URL`, `OPTIMISM_RPC_URL`, `POLYGON_RPC_URL` (defaults are in `apps/api/prisma/defaults.ts`).
+   - For real Biconomy execution: `BUNDLER_URL` or `BICONOMY_BUNDLER_URL` (from [Biconomy Dashboard](https://dashboard.biconomy.io)); optional `BICONOMY_PAYMASTER_URL`, `BICONOMY_SESSION_STORAGE_PATH`. Omit to use stub (no real txs).
 
 ### First-time setup
 
