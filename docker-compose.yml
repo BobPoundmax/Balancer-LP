@@ -1,0 +1,38 @@
+# PostgreSQL and Redis for local development.
+# Run: start-docker.bat (or docker-compose up -d)
+# Stop: stop-docker.bat (or docker-compose down)
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: balancer-lp-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: balancer_lp
+    ports:
+      - "5432:5432"
+    volumes:
+      - balancer_lp_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: balancer-lp-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - balancer_lp_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  balancer_lp_pgdata:
+  balancer_lp_redis:

@@ -8,7 +8,11 @@ echo Balancer LP Bot - Local Start
 echo ============================================
 echo.
 echo Ensure PostgreSQL and Redis are running.
-echo Set DATABASE_URL and REDIS_URL in .env (copy from .env.example).
+echo.
+echo Suggested .env values (copy to .env if needed):
+echo   DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/balancer_lp"
+echo   REDIS_URL="redis://localhost:6379"
+echo   (Replace YOUR_PASSWORD with your PostgreSQL password.)
 echo.
 
 set DO_MIGRATE=0

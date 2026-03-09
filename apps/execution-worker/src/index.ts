@@ -4,7 +4,11 @@
  * 3 retries with exponential backoff.
  */
 
-import 'dotenv/config';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { config } from 'dotenv';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+config({ path: path.join(path.resolve(__dirname, '..', '..', '..'), '.env') });
 import { Worker, Job } from 'bullmq';
 import { JsonRpcProvider } from 'ethers';
 import { PrismaClient } from 'api/prisma';

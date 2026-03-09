@@ -24,12 +24,21 @@ Telegram Mini App + backend for automated management of **Uniswap v3 concentrate
 ### Prerequisites
 
 1. **Node.js** 18+ and **npm**.
-2. **PostgreSQL** and **Redis** running locally (or via Docker).
-3. Copy `.env.example` to `.env` in the repo root and set:
-   - `DATABASE_URL` (e.g. `postgresql://user:password@localhost:5432/balancer_lp`)
-   - `REDIS_URL` (e.g. `redis://localhost:6379`)
-   - Optionally: `ARBITRUM_RPC_URL`, `BASE_RPC_URL`, `OPTIMISM_RPC_URL`, `POLYGON_RPC_URL` (defaults are in `apps/api/prisma/defaults.ts`).
-   - For real Biconomy execution: `BUNDLER_URL` or `BICONOMY_BUNDLER_URL` (from [Biconomy Dashboard](https://dashboard.biconomy.io)); optional `BICONOMY_PAYMASTER_URL`, `BICONOMY_SESSION_STORAGE_PATH`. Omit to use stub (no real txs).
+2. **PostgreSQL** and **Redis** — either install locally or use Docker (see below).
+3. Copy `.env.example` to `.env` in the repo root and set `DATABASE_URL` and `REDIS_URL` (and optionally RPC/Biconomy vars).
+
+### Start PostgreSQL and Redis (Docker)
+
+If you use Docker Desktop, you can start the database and Redis with:
+
+- **`start-docker.bat`** — Starts PostgreSQL and Redis in containers. Creates the `balancer_lp` database on first run. After it finishes, add to `.env`:
+  ```env
+  DATABASE_URL="postgresql://postgres:postgres@localhost:5432/balancer_lp"
+  REDIS_URL="redis://localhost:6379"
+  ```
+- **`stop-docker.bat`** — Stops the containers. Data is kept in Docker volumes.
+
+Then run `npm run db:migrate`, `npm run db:seed`, and `start.bat`.
 
 ### First-time setup
 

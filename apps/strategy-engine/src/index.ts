@@ -4,7 +4,11 @@
  * Optional: periodic snapshots for charts (hourly).
  */
 
-import 'dotenv/config';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { config } from 'dotenv';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+config({ path: path.join(path.resolve(__dirname, '..', '..', '..'), '.env') });
 import { PrismaClient } from 'api/prisma';
 import { tickToPrice } from '@balancer-lp/shared';
 import { addRebalanceJob } from './queues.js';

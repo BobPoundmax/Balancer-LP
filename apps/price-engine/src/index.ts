@@ -2,7 +2,15 @@
  * Price Engine — cron every 10 min, fetch slot0 per (chain_id, pool_address), write to pool_prices table.
  */
 
-import 'dotenv/config';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { config } from 'dotenv';
+
+// Load .env from monorepo root (works even when npm runs from apps/price-engine)
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..', '..', '..');
+config({ path: path.join(rootDir, '.env') });
+
 import { PrismaClient } from 'api/prisma';
 import { JsonRpcProvider } from 'ethers';
 import { getPoolPrice } from '@balancer-lp/blockchain';
