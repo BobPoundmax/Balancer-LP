@@ -68,6 +68,17 @@ From repo root:
 - Start: `npm run dev:api`, `npm run dev:price-engine`, `npm run dev:strategy-engine`, `npm run dev:execution-worker`, `npm run dev:web` (each in its own terminal).
 - Stop: Ctrl+C in each terminal.
 
+### Tests
+
+- **Unit tests:** From repo root run `npm run test`. Uses Vitest; no database or Redis required (mocks are used for API tests).
+- **Integration tests:** Run `npm run test:integration` to verify the API against a real PostgreSQL and Redis. You must:
+  1. Start PostgreSQL and Redis (e.g. `start-docker.bat`).
+  2. Use a dedicated test database so dev data is not overwritten — set `DATABASE_URL` to a test DB (e.g. `postgresql://postgres:postgres@localhost:5432/balancer_lp_test`). Create the DB if needed (e.g. `createdb balancer_lp_test`), then run migrations and seed for that DB: `DATABASE_URL="...balancer_lp_test" npm run db:migrate` and `DATABASE_URL="...balancer_lp_test" npm run db:seed`.
+  3. Set `REDIS_URL` (e.g. `redis://localhost:6379`; can be the same as dev).
+  4. Ensure `.env` (or the env used when running the script) contains `DATABASE_URL` and `REDIS_URL` for the test DB and Redis, then run `npm run test:integration`.
+
+Integration tests are in `apps/api/src/*.integration.test.ts` (and optionally in `apps/execution-worker`). They are excluded from `npm run test`.
+
 ### URLs
 
 - **API:** http://localhost:3001 — GET `/` returns a welcome JSON; only `/api/*` and `/health` are used by the Mini App (404 on other paths is expected).

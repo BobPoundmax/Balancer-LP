@@ -9,6 +9,7 @@ export default defineConfig({
       'apps/execution-worker/src/**/*.test.ts',
       'apps/api/src/**/*.test.ts',
     ],
+    exclude: ['**/*.integration.test.ts'],
   },
 });
 

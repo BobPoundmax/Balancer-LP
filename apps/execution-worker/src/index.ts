@@ -38,7 +38,7 @@ const connection = {
 const prisma = new PrismaClient();
 const executionProvider = createBiconomyOrStubProvider();
 
-async function processMintFirstPosition(job: Job, strategyId: string): Promise<void> {
+export async function processMintFirstPosition(job: Job, strategyId: string): Promise<void> {
   const strategy = await prisma.strategy.findUnique({
     where: { id: strategyId },
     include: { pool: { include: { network: true } }, wallet: { include: { user: true } } },
@@ -290,7 +290,10 @@ async function processRebalance(
   }
 }
 
-const worker = new Worker(
+const worker =
+  process.env.NODE_ENV === 'test'
+    ? null
+    : new Worker(
   'lp-jobs',
   async (job: Job) => {
     const data = job.data as { type: string; strategyId: string; positionId?: string; reason?: string };
@@ -311,34 +314,35 @@ const worker = new Worker(
   }
 );
 
-worker.on('completed', (job) => console.log(`[ExecutionWorker] Job ${job.id} completed`));
-worker.on('failed', async (job, err) => {
-  console.error(`[ExecutionWorker] Job ${job?.id} failed:`, err);
-  if (job?.data?.strategyId) {
-    const strategy = await prisma.strategy.findUnique({
-      where: { id: job.data.strategyId },
-      include: { wallet: { include: { user: true } }, pool: true },
-    });
-    const telegramUserId = strategy?.wallet?.user?.telegramUserId;
-    if (telegramUserId) {
-      const type = (job.data as { type?: string }).type ?? 'job';
-      await notifyTelegram(
-        telegramUserId,
-        `❌ <b>${type === 'mint_first_position' ? 'Mint position' : 'Rebalance'} failed</b>\nStrategy ${job.data.strategyId.slice(0, 8)}…\n${String(err?.message ?? err).slice(0, 200)}`
-      );
+if (worker) {
+  worker.on('completed', (job) => console.log(`[ExecutionWorker] Job ${job.id} completed`));
+  worker.on('failed', async (job, err) => {
+    console.error(`[ExecutionWorker] Job ${job?.id} failed:`, err);
+    if (job?.data?.strategyId) {
+      const strategy = await prisma.strategy.findUnique({
+        where: { id: job.data.strategyId },
+        include: { wallet: { include: { user: true } }, pool: true },
+      });
+      const telegramUserId = strategy?.wallet?.user?.telegramUserId;
+      if (telegramUserId) {
+        const type = (job.data as { type?: string }).type ?? 'job';
+        await notifyTelegram(
+          telegramUserId,
+          `❌ <b>${type === 'mint_first_position' ? 'Mint position' : 'Rebalance'} failed</b>\nStrategy ${job.data.strategyId.slice(0, 8)}…\n${String(err?.message ?? err).slice(0, 200)}`
+        );
+      }
     }
-  }
-});
-
-console.log('[ExecutionWorker] Started, consuming lp-jobs queue');
+  });
+  console.log('[ExecutionWorker] Started, consuming lp-jobs queue');
+}
 
 process.on('SIGINT', async () => {
-  await worker.close();
+  if (worker) await worker.close();
   await prisma.$disconnect();
   process.exit(0);
 });
 process.on('SIGTERM', async () => {
-  await worker.close();
+  if (worker) await worker.close();
   await prisma.$disconnect();
   process.exit(0);
 });
