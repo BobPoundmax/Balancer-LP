@@ -1,0 +1,17 @@
+{
+  "name": "balancer-lp-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Telegram Mini App + backend for Uniswap v3 concentrated liquidity management",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "db:migrate": "echo 'Run from apps/api when Prisma is set up'",
+    "db:seed": "echo 'Run from apps/api when seed is set up'"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
