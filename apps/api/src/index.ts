@@ -48,6 +48,12 @@ async function optionalTelegramInitDataHook(req: any, reply: any) {
   req.telegramUser = parseTelegramUserFromInitData(initData) ?? null;
 }
 
+server.get('/', async () => ({
+  service: 'Balancer LP API',
+  message: 'Use /api/* for API endpoints and /health for health checks.',
+  docs: 'Only /api/* and /health are used by the Mini App; 404 on other paths is expected.',
+}));
+
 server.get('/health', async () => ({ ok: true }));
 
 server.get('/api/networks', async () => {

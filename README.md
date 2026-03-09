@@ -70,7 +70,7 @@ From repo root:
 
 ### URLs
 
-- **API:** http://localhost:3001  
+- **API:** http://localhost:3001 — GET `/` returns a welcome JSON; only `/api/*` and `/health` are used by the Mini App (404 on other paths is expected).
 - **Web (Mini App):** http://localhost:3000
 
 The Mini App calls the API using `NEXT_PUBLIC_API_URL`. For local dev this should be `http://localhost:3001`. Copy `apps/web/.env.example` to `apps/web/.env.local` and set `NEXT_PUBLIC_API_URL="http://localhost:3001"` (the app also defaults to this if the variable is unset).
