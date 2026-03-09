@@ -20,13 +20,47 @@ Telegram Mini App + backend for automated management of **Uniswap v3 concentrate
 
 ## Development
 
-1. Clone and install: `npm install` (from repo root).
-2. PostgreSQL and Redis (local or Docker).
-3. Copy `.env.example` to `.env`, set `DATABASE_URL`, `REDIS_URL`. Optionally set `ARBITRUM_RPC_URL`, `BASE_RPC_URL`, `OPTIMISM_RPC_URL`, `POLYGON_RPC_URL` (defaults are in `apps/api/prisma/defaults.ts`).
-4. Run migrations and seed: `npm run db:migrate`, `npm run db:seed` (seed creates networks and pools: WETH/USDC, WBTC/USDC × fee 500/3000/10000 bps per network).
-5. Start services (API, Price Engine, Strategy Engine, Execution Worker, Mini App) per app README.
+### Prerequisites
 
-See `docs/` for the full MVP implementation plan (when added).
+1. **Node.js** 18+ and **npm**.
+2. **PostgreSQL** and **Redis** running locally (or via Docker).
+3. Copy `.env.example` to `.env` in the repo root and set:
+   - `DATABASE_URL` (e.g. `postgresql://user:password@localhost:5432/balancer_lp`)
+   - `REDIS_URL` (e.g. `redis://localhost:6379`)
+   - Optionally: `ARBITRUM_RPC_URL`, `BASE_RPC_URL`, `OPTIMISM_RPC_URL`, `POLYGON_RPC_URL` (defaults are in `apps/api/prisma/defaults.ts`).
+
+### First-time setup
+
+```bash
+npm install
+npm run db:migrate
+npm run db:seed
+```
+
+Seed creates networks (Arbitrum, Base, Optimism, Polygon) and pools (WETH/USDC, WBTC/USDC × fee 500/3000/10000 bps per network).
+
+### Start all services (Windows)
+
+Run from the repo root:
+
+- **`start.bat`** — Opens five terminal windows: API (port 3001), Price Engine, Strategy Engine, Execution Worker, Web (port 3000).
+- **`start.bat migrate`** — Same as above but runs `db:migrate` and `db:seed` before starting (use once or when DB changed).
+
+### Stop services (Windows)
+
+- **`stop.bat`** — Stops the API and Web (processes using ports 3000 and 3001). Close the Price Engine, Strategy Engine, and Execution Worker terminal windows manually, or leave them running.
+
+### Start/stop (manual)
+
+From repo root:
+
+- Start: `npm run dev:api`, `npm run dev:price-engine`, `npm run dev:strategy-engine`, `npm run dev:execution-worker`, `npm run dev:web` (each in its own terminal).
+- Stop: Ctrl+C in each terminal.
+
+### URLs
+
+- **API:** http://localhost:3001  
+- **Web (Mini App):** http://localhost:3000
 
 ## License
 
