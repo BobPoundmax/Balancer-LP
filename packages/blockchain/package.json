@@ -1,0 +1,24 @@
+{
+  "name": "@balancer-lp/blockchain",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ethers v6 helpers: Factory, Pool (slot0), NonfungiblePositionManager, SwapRouter",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "ethers": "^6.9.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "price-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cron service: fetch Uniswap v3 pool prices (slot0)",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "prisma": "^5.7.0",
+    "tsx": "^4.6.0",
+    "typescript": "^5.0.0"
+  }
+}

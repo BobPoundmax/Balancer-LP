@@ -22,8 +22,8 @@ Telegram Mini App + backend for automated management of **Uniswap v3 concentrate
 
 1. Clone and install: `npm install` (from repo root).
 2. PostgreSQL and Redis (local or Docker).
-3. Copy `.env.example` to `.env`, set `DATABASE_URL`, `REDIS_URL`, RPC URLs.
-4. Run migrations and seed: `npm run db:migrate`, `npm run db:seed`.
+3. Copy `.env.example` to `.env`, set `DATABASE_URL`, `REDIS_URL`. Optionally set `ARBITRUM_RPC_URL`, `BASE_RPC_URL`, `OPTIMISM_RPC_URL`, `POLYGON_RPC_URL` (defaults are in `apps/api/prisma/defaults.ts`).
+4. Run migrations and seed: `npm run db:migrate`, `npm run db:seed` (seed creates networks and pools: WETH/USDC, WBTC/USDC × fee 500/3000/10000 bps per network).
 5. Start services (API, Price Engine, Strategy Engine, Execution Worker, Mini App) per app README.
 
 See `docs/` for the full MVP implementation plan (when added).

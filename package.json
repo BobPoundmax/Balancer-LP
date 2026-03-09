@@ -8,8 +8,16 @@
     "packages/*"
   ],
   "scripts": {
-    "db:migrate": "echo 'Run from apps/api when Prisma is set up'",
-    "db:seed": "echo 'Run from apps/api when seed is set up'"
+    "build": "npm run build --workspaces --if-present",
+    "dev:web": "npm run dev -w web",
+    "dev:api": "npm run dev -w api",
+    "dev:price-engine": "npm run dev -w price-engine",
+    "dev:strategy-engine": "npm run dev -w strategy-engine",
+    "dev:execution-worker": "npm run dev -w execution-worker",
+    "db:generate": "npm run db:generate -w api",
+    "db:migrate": "npm run db:migrate -w api",
+    "db:seed": "npm run db:seed -w api",
+    "db:studio": "npm run db:studio -w api"
   },
   "engines": {
     "node": ">=18"

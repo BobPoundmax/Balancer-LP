@@ -1,0 +1,144 @@
+// Balancer LP Bot — Prisma schema
+// PostgreSQL
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// --- Users & Wallets ---
+
+model User {
+  id             String   @id @default(cuid())
+  telegramUserId String?  @unique
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  wallets        Wallet[]
+}
+
+model Wallet {
+  id                    String   @id @default(cuid())
+  userId                String?
+  user                  User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  address               String   // EOA or smart account address
+  smartAccountAddress   String?  // if different from address (e.g. Biconomy)
+  relayerId             String?  // for relayer option
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  strategies            Strategy[]
+}
+
+// --- Networks & Pools ---
+
+model Network {
+  id                              String   @id @default(cuid())
+  chainId                         Int      @unique
+  name                            String
+  rpcUrl                          String   // default from seed; override via env at runtime
+  factoryAddress                  String
+  nonfungiblePositionManagerAddress String
+  swapRouterAddress               String?
+  createdAt                       DateTime @default(now())
+  updatedAt                       DateTime @updatedAt
+  pools                           Pool[]
+}
+
+model Pool {
+  id             String   @id @default(cuid())
+  networkId      String
+  network        Network  @relation(fields: [networkId], references: [id], onDelete: Cascade)
+  poolAddress    String
+  token0Symbol   String
+  token1Symbol   String
+  token0Address  String
+  token1Address  String
+  feeBps         Int      // 500, 3000, 10000
+  tickSpacing    Int
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  strategies     Strategy[]
+
+  @@unique([networkId, poolAddress])
+}
+
+// Latest price per pool (overwritten each Price Engine run; optional history in same table by appending)
+model PoolPrice {
+  id          String   @id @default(cuid())
+  chainId     Int
+  poolAddress String
+  price       Decimal? @db.Decimal(78, 18)
+  tick        Int?
+  updatedAt   DateTime @updatedAt
+
+  @@unique([chainId, poolAddress])
+}
+
+// --- Strategies & Positions ---
+
+model Strategy {
+  id              String    @id @default(cuid())
+  walletId        String
+  wallet          Wallet    @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  poolId          String
+  pool            Pool      @relation(fields: [poolId], references: [id], onDelete: Restrict)
+  rangePercent    Decimal   @db.Decimal(10, 4) // λ in percent
+  strategyType    String    // "simple" | "avoid_il"
+  avgAssetPrice   Decimal?  @db.Decimal(78, 18)
+  executionType   String?   // e.g. "biconomy"
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  positions       Position[]
+  rebalanceJobs   RebalanceJob[]
+  snapshots       Snapshot[]
+}
+
+model Position {
+  id           String    @id @default(cuid())
+  strategyId   String
+  strategy     Strategy  @relation(fields: [strategyId], references: [id], onDelete: Cascade)
+  tokenId      String    // Uniswap NFT token id (bigint as string)
+  lowerTick    Int
+  upperTick    Int
+  amount0      Decimal?  @db.Decimal(78, 18)
+  amount1      Decimal?  @db.Decimal(78, 18)
+  depositValue Decimal?  @db.Decimal(78, 18)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  rebalanceJobs RebalanceJob[]
+  snapshots    Snapshot[]
+}
+
+// Optional history for charts (e.g. hourly/daily); MVP can write current metrics here
+model Snapshot {
+  id            String   @id @default(cuid())
+  strategyId    String
+  strategy      Strategy @relation(fields: [strategyId], references: [id], onDelete: Cascade)
+  positionId    String?
+  position      Position? @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  depositValue  Decimal? @db.Decimal(78, 18)
+  positionValue Decimal? @db.Decimal(78, 18)
+  fees          Decimal? @db.Decimal(78, 18)
+  createdAt     DateTime @default(now())
+}
+
+model RebalanceJob {
+  id          String    @id @default(cuid())
+  strategyId  String
+  strategy    Strategy  @relation(fields: [strategyId], references: [id], onDelete: Cascade)
+  positionId  String?
+  position    Position? @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  reason      String?   // e.g. "price_outside_range"
+  status      String    // "pending" | "processing" | "completed" | "failed"
+  txHash      String?
+  gasUsed     String?
+  error       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  completedAt DateTime?
+}
+
+// (PoolPrice is keyed by chainId + poolAddress; no FK to Pool.)
