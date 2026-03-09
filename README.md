@@ -64,6 +64,15 @@ From repo root:
 - **API:** http://localhost:3001  
 - **Web (Mini App):** http://localhost:3000
 
+## Deployment
+
+To deploy the **Mini App** to production and connect it to Telegram:
+
+1. **Deploy on Vercel** — Use Root Directory `apps/web`, set env var `NEXT_PUBLIC_API_URL` to your API base URL. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+2. **Bot Father** — Set your bot’s **Menu button URL** to the Vercel app URL (HTTPS) so users can open the Mini App from Telegram.
+
+For **testing the Mini App inside Telegram** from your local dev server (HTTPS required), use a tunnel (ngrok or Cloudflare Tunnel) and point the menu button to the tunnel URL. Instructions are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#3-optional-local-tunnel-to-test-in-telegram).
+
 ## License
 
 Private / TBD.
