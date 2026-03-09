@@ -5,6 +5,7 @@ import { useAccount, useConnect, useDisconnect } from 'wagmi';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { parseUnits } from 'viem';
 import {
+  getHealth,
   getNetworks,
   getPools,
   getPoolPrice,
@@ -32,11 +33,24 @@ export default function Home() {
   const { disconnect } = useDisconnect();
   const queryClient = useQueryClient();
 
+  const healthQuery = useQuery({
+    queryKey: ['health'],
+    queryFn: getHealth,
+    staleTime: 10_000,
+    retry: 1,
+    enabled: step === 'network',
+  });
+  const apiUp = healthQuery.isSuccess && healthQuery.data?.ok === true;
+
   const {
     data: networks = [],
     isLoading: networksLoading,
     error: networksError,
-  } = useQuery({ queryKey: ['networks'], queryFn: getNetworks });
+  } = useQuery({
+    queryKey: ['networks'],
+    queryFn: getNetworks,
+    enabled: apiUp,
+  });
   const { data: pools = [] } = useQuery({
     queryKey: ['pools', selectedChainId],
     queryFn: () => getPools(selectedChainId ?? undefined),
@@ -117,16 +131,22 @@ export default function Home() {
     return (
       <main style={{ padding: 16, fontFamily: 'system-ui' }}>
         <h2>Select network</h2>
-        {networksLoading && <p>Loading networks…</p>}
-        {!networksLoading && networksError && (
+        {healthQuery.isLoading && <p>Checking backend…</p>}
+        {healthQuery.isError && (
           <p style={{ color: 'red', marginTop: 8 }}>
-            Failed to load networks. Check that the API is running and NEXT_PUBLIC_API_URL points to it.
+            Backend unavailable. Check that the API is running and NEXT_PUBLIC_API_URL points to it.
           </p>
         )}
-        {!networksLoading && !networksError && networks.length === 0 && (
+        {apiUp && networksLoading && <p>Loading networks…</p>}
+        {apiUp && !networksLoading && networksError && (
+          <p style={{ color: 'red', marginTop: 8 }}>
+            Failed to load networks.
+          </p>
+        )}
+        {apiUp && !networksLoading && !networksError && networks.length === 0 && (
           <p style={{ marginTop: 8 }}>No networks configured yet.</p>
         )}
-        {!networksLoading && !networksError && networks.length > 0 && (
+        {apiUp && !networksLoading && !networksError && networks.length > 0 && (
           <ul style={{ listStyle: 'none', padding: 0 }}>
             {networks.map((n: any) => (
               <li key={n.id} style={{ marginBottom: 8 }}>

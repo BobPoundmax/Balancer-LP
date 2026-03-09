@@ -8,6 +8,14 @@ function getTelegramInitDataHeader(): Record<string, string> {
   return { 'X-Telegram-Init-Data': initData };
 }
 
+/** Quick check that the backend is up. Use before loading networks. */
+export async function getHealth(): Promise<{ ok: boolean }> {
+  const r = await fetch(`${API_BASE}/health`);
+  if (!r.ok) throw new Error('Backend unavailable');
+  const data = await r.json();
+  return data as { ok: boolean };
+}
+
 export async function getNetworks() {
   const r = await fetch(`${API_BASE}/api/networks`);
   if (!r.ok) throw new Error('Failed to fetch networks');
