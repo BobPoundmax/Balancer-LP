@@ -1,4 +1,4 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 /** When running inside Telegram Web App, returns initData for API verification (optional). */
 function getTelegramInitDataHeader(): Record<string, string> {

@@ -5,6 +5,7 @@ import { useAccount, useConnect, useDisconnect } from 'wagmi';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { parseUnits } from 'viem';
 import {
+  API_BASE,
   getHealth,
   getNetworks,
   getPools,
@@ -45,7 +46,9 @@ export default function Home() {
   const {
     data: networks = [],
     isLoading: networksLoading,
+    isFetching: networksFetching,
     error: networksError,
+    refetch: refetchNetworks,
   } = useQuery({
     queryKey: ['networks'],
     queryFn: getNetworks,
@@ -128,24 +131,61 @@ export default function Home() {
   }
 
   if (step === 'network') {
+    const showRetry = healthQuery.isError || (apiUp && networksError);
+    const isRetrying = healthQuery.isFetching || (apiUp && networksFetching);
+
+    const handleRetry = () => {
+      healthQuery.refetch();
+      if (apiUp) refetchNetworks();
+    };
+
     return (
       <main style={{ padding: 16, fontFamily: 'system-ui' }}>
         <h2>Select network</h2>
-        {healthQuery.isLoading && <p>Checking backend…</p>}
+
+        {/* Loading: backend check */}
+        {healthQuery.isLoading && (
+          <p style={{ marginTop: 8 }}>Checking backend…</p>
+        )}
+
+        {/* Loading: networks (only when API is up) */}
+        {apiUp && networksLoading && (
+          <p style={{ marginTop: 8 }}>Loading networks…</p>
+        )}
+
+        {/* Error: backend unavailable */}
         {healthQuery.isError && (
-          <p style={{ color: 'red', marginTop: 8 }}>
-            Backend unavailable. Check that the API is running and NEXT_PUBLIC_API_URL points to it.
-          </p>
+          <div style={{ marginTop: 12 }}>
+            <p style={{ color: 'red' }}>
+              Backend unavailable. Check that the API is running and reachable.
+            </p>
+            <p style={{ fontSize: 14, color: '#555', marginTop: 8, wordBreak: 'break-all' }}>
+              API URL: {API_BASE}
+            </p>
+          </div>
         )}
-        {apiUp && networksLoading && <p>Loading networks…</p>}
+
+        {/* Error: networks fetch failed */}
         {apiUp && !networksLoading && networksError && (
-          <p style={{ color: 'red', marginTop: 8 }}>
-            Failed to load networks.
-          </p>
+          <div style={{ marginTop: 12 }}>
+            <p style={{ color: 'red' }}>
+              Failed to load networks. The request to the API may have failed or timed out.
+            </p>
+            <p style={{ fontSize: 14, color: '#555', marginTop: 8, wordBreak: 'break-all' }}>
+              API URL: {API_BASE}
+            </p>
+            {networksError instanceof Error && (
+              <p style={{ fontSize: 13, color: '#666', marginTop: 4 }}>{networksError.message}</p>
+            )}
+          </div>
         )}
+
+        {/* Empty: no networks */}
         {apiUp && !networksLoading && !networksError && networks.length === 0 && (
           <p style={{ marginTop: 8 }}>No networks configured yet.</p>
         )}
+
+        {/* Success: list networks */}
         {apiUp && !networksLoading && !networksError && networks.length > 0 && (
           <ul style={{ listStyle: 'none', padding: 0 }}>
             {networks.map((n: any) => (
@@ -162,6 +202,16 @@ export default function Home() {
               </li>
             ))}
           </ul>
+        )}
+
+        {showRetry && (
+          <button
+            onClick={handleRetry}
+            disabled={isRetrying}
+            style={{ marginTop: 16, marginRight: 8, padding: '8px 16px' }}
+          >
+            {isRetrying ? 'Retrying…' : 'Retry'}
+          </button>
         )}
         <button onClick={() => setStep('connect')} style={{ marginTop: 16 }}>
           Back
