@@ -73,6 +73,11 @@ From repo root:
 - **API:** http://localhost:3001  
 - **Web (Mini App):** http://localhost:3000
 
+### Wallets (Trust Wallet, Phantom, etc.)
+
+- In the Mini App, use the **“Browser wallet (MetaMask, Trust Wallet, Phantom, etc.)”** button.
+- On **mobile**, open the bot’s Mini App inside your wallet’s built-in browser (for example Trust Wallet or Phantom), then tap **Browser wallet** — the app will connect to the wallet that controls that browser.
+
 ## Deployment
 
 To deploy the **Mini App** to production and connect it to Telegram:

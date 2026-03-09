@@ -13,6 +13,7 @@ if errorlevel 1 (
   where docker >nul 2>nul
   if errorlevel 1 (
     echo Docker not found. Install Docker Desktop from https://www.docker.com/products/docker-desktop/
+    pause
     exit /b 1
   )
   echo Using: docker compose
@@ -24,6 +25,7 @@ if errorlevel 1 (
 
 if errorlevel 1 (
   echo Failed to start containers.
+  pause
   exit /b 1
 )
 
@@ -40,4 +42,5 @@ echo Then run: npm run db:migrate
 echo Then run: npm run db:seed
 echo Then run: start.bat
 echo.
+pause
 endlocal

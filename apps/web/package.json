@@ -10,13 +10,14 @@
     "lint": "next lint"
   },
   "dependencies": {
-    "next": "^14.2.0",
+    "@tanstack/react-query": "^5.17.0",
+    "@telegram-apps/sdk": "^1.1.0",
+    "fastify": "5.8.2",
+    "next": "^16.1.6",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "@telegram-apps/sdk": "^1.1.0",
-    "wagmi": "^2.5.0",
     "viem": "^2.7.0",
-    "@tanstack/react-query": "^5.17.0"
+    "wagmi": "^2.5.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

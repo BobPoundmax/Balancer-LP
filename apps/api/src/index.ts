@@ -12,8 +12,8 @@ import {
   type TelegramWebAppUser,
 } from './telegram.js';
 
-const prisma = new PrismaClient();
-const server = Fastify({ logger: true });
+export const prisma = new PrismaClient();
+export const server = Fastify({ logger: true });
 
 server.setErrorHandler((err, req, reply) => {
   if (err instanceof InvalidTelegramInitDataError) {
@@ -292,7 +292,7 @@ server.post<{ Params: { strategyId: string }; Body: { signedMessage?: string; de
   }
 );
 
-const start = async () => {
+export const start = async () => {
   try {
     await server.listen({ port: 3001, host: '0.0.0.0' });
   } catch (err) {
@@ -301,7 +301,7 @@ const start = async () => {
   }
 };
 
-const shutdown = async () => {
+export const shutdown = async () => {
   await server.close();
   await prisma.$disconnect();
 };
@@ -309,4 +309,6 @@ const shutdown = async () => {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-start();
+if (process.env.NODE_ENV !== 'test') {
+  start();
+}

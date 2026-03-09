@@ -28,11 +28,15 @@ export default function Home() {
   const [createdStrategyId, setCreatedStrategyId] = useState<string | null>(null);
 
   const { address, isConnected } = useAccount();
-  const { connect, connectors, isPending } = useConnect();
+  const { connect, connectors, isPending: isConnectPending } = useConnect();
   const { disconnect } = useDisconnect();
   const queryClient = useQueryClient();
 
-  const { data: networks = [] } = useQuery({ queryKey: ['networks'], queryFn: getNetworks });
+  const {
+    data: networks = [],
+    isLoading: networksLoading,
+    error: networksError,
+  } = useQuery({ queryKey: ['networks'], queryFn: getNetworks });
   const { data: pools = [] } = useQuery({
     queryKey: ['pools', selectedChainId],
     queryFn: () => getPools(selectedChainId ?? undefined),
@@ -80,12 +84,19 @@ export default function Home() {
               <button
                 key={c.uid}
                 onClick={() => connect({ connector: c })}
-                disabled={isPending}
+                disabled={isConnectPending}
                 style={{ marginRight: 8, padding: '8px 16px' }}
               >
-                {c.name}
+                {/* Friendly label for connectors (we currently use only injected) */}
+                {c.id === 'injected'
+                  ? 'Browser wallet (MetaMask, Trust Wallet, Phantom, etc.)'
+                  : c.name}
               </button>
             ))}
+            <p style={{ marginTop: 12, fontSize: 14, maxWidth: 420 }}>
+              On mobile, open this Mini App inside your wallet&apos;s browser (for example Trust Wallet
+              or Phantom) and then tap <strong>Browser wallet</strong>.
+            </p>
           </>
         ) : (
           <>
@@ -106,21 +117,32 @@ export default function Home() {
     return (
       <main style={{ padding: 16, fontFamily: 'system-ui' }}>
         <h2>Select network</h2>
-        <ul style={{ listStyle: 'none', padding: 0 }}>
-          {networks.map((n: any) => (
-            <li key={n.id} style={{ marginBottom: 8 }}>
-              <button
-                onClick={() => {
-                  setSelectedChainId(n.chainId);
-                  setStep('pool');
-                }}
-                style={{ padding: '12px 24px', width: '100%', textAlign: 'left' }}
-              >
-                {n.name} (chainId: {n.chainId})
-              </button>
-            </li>
-          ))}
-        </ul>
+        {networksLoading && <p>Loading networks…</p>}
+        {!networksLoading && networksError && (
+          <p style={{ color: 'red', marginTop: 8 }}>
+            Failed to load networks. Check that the API is running and NEXT_PUBLIC_API_URL points to it.
+          </p>
+        )}
+        {!networksLoading && !networksError && networks.length === 0 && (
+          <p style={{ marginTop: 8 }}>No networks configured yet.</p>
+        )}
+        {!networksLoading && !networksError && networks.length > 0 && (
+          <ul style={{ listStyle: 'none', padding: 0 }}>
+            {networks.map((n: any) => (
+              <li key={n.id} style={{ marginBottom: 8 }}>
+                <button
+                  onClick={() => {
+                    setSelectedChainId(n.chainId);
+                    setStep('pool');
+                  }}
+                  style={{ padding: '12px 24px', width: '100%', textAlign: 'left' }}
+                >
+                  {n.name} (chainId: {n.chainId})
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <button onClick={() => setStep('connect')} style={{ marginTop: 16 }}>
           Back
         </button>

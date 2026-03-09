@@ -17,9 +17,13 @@
     "db:generate": "npm run db:generate -w api",
     "db:migrate": "npm run db:migrate -w api",
     "db:seed": "npm run db:seed -w api",
-    "db:studio": "npm run db:studio -w api"
+    "db:studio": "npm run db:studio -w api",
+    "test": "vitest --run"
   },
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "vitest": "^1.5.0"
   }
 }
