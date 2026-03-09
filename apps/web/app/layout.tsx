@@ -1,3 +1,6 @@
+import { Providers } from './providers';
+import { TelegramInit } from '../components/TelegramInit';
+
 export default function RootLayout({
   children,
 }: {
@@ -5,7 +8,12 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <Providers>
+          <TelegramInit />
+          {children}
+        </Providers>
+      </body>
     </html>
   );
 }

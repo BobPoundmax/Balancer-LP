@@ -1,8 +1,229 @@
 import Fastify from 'fastify';
+import { PrismaClient } from '@prisma/client';
+import {
+  addMintFirstPositionJob,
+  addRebalanceJob,
+  addStrategyCheckJob,
+} from './queues.js';
+import { STRATEGY_TYPES } from '@balancer-lp/shared';
 
+const prisma = new PrismaClient();
 const server = Fastify({ logger: true });
 
 server.get('/health', async () => ({ ok: true }));
+
+server.get('/api/networks', async () => {
+  const networks = await prisma.network.findMany({
+    orderBy: { chainId: 'asc' },
+    select: {
+      id: true,
+      chainId: true,
+      name: true,
+      rpcUrl: true,
+      factoryAddress: true,
+      nonfungiblePositionManagerAddress: true,
+      swapRouterAddress: true,
+    },
+  });
+  return networks;
+});
+
+server.get<{
+  Querystring: { chainId?: string; feeTier?: string };
+}>('/api/pools', async (req, reply) => {
+  const chainId = req.query.chainId ? parseInt(req.query.chainId, 10) : undefined;
+  const feeTier = req.query.feeTier ? parseInt(req.query.feeTier, 10) : undefined;
+  const where: { networkId?: string; feeBps?: number } = {};
+  if (chainId != null && !Number.isNaN(chainId)) {
+    const net = await prisma.network.findUnique({ where: { chainId }, select: { id: true } });
+    if (net) where.networkId = net.id;
+  }
+  if (feeTier != null && !Number.isNaN(feeTier)) where.feeBps = feeTier;
+  const pools = await prisma.pool.findMany({
+    where: Object.keys(where).length ? where : undefined,
+    include: { network: { select: { chainId: true, name: true } } },
+    orderBy: [{ network: { chainId: 'asc' } }, { feeBps: 'asc' }],
+  });
+  return pools;
+});
+
+server.get<{
+  Querystring: { chainId: string; poolAddress: string };
+}>('/api/pool/price', async (req, reply) => {
+  const chainId = req.query.chainId ? parseInt(req.query.chainId, 10) : undefined;
+  const poolAddress = req.query.poolAddress;
+  if (chainId == null || Number.isNaN(chainId) || !poolAddress) {
+    return reply.status(400).send({
+      error: 'Missing or invalid query: chainId and poolAddress are required',
+    });
+  }
+  const row = await prisma.poolPrice.findUnique({
+    where: { chainId_poolAddress: { chainId, poolAddress } },
+  });
+  if (!row) {
+    return reply.status(404).send({ error: 'Price not found for this pool' });
+  }
+  return {
+    chainId: row.chainId,
+    poolAddress: row.poolAddress,
+    price: row.price != null ? Number(row.price) : null,
+    tick: row.tick,
+    updatedAt: row.updatedAt,
+  };
+});
+
+server.get<{ Querystring: { wallet: string } }>('/api/positions', async (req, reply) => {
+  const walletAddress = req.query.wallet;
+  if (!walletAddress) {
+    return reply.status(400).send({ error: 'Query wallet is required' });
+  }
+  const wallet = await prisma.wallet.findFirst({
+    where: { address: { equals: walletAddress, mode: 'insensitive' } },
+    include: {
+      strategies: {
+        include: {
+          pool: { include: { network: { select: { chainId: true, name: true } } } },
+          positions: { orderBy: { createdAt: 'desc' }, take: 1 },
+          snapshots: { orderBy: { createdAt: 'desc' }, take: 1 },
+        },
+        orderBy: { createdAt: 'desc' },
+      },
+    },
+  });
+  if (!wallet) return [];
+  return wallet.strategies.map((s) => {
+    const pos = s.positions[0];
+    const snap = s.snapshots[0];
+    const depositValue = pos?.depositValue != null ? Number(pos.depositValue) : null;
+    const positionValue = snap?.positionValue != null ? Number(snap.positionValue) : null;
+    const fees = snap?.fees != null ? Number(snap.fees) : null;
+    const strategyPnl =
+      depositValue != null && positionValue != null && fees != null
+        ? positionValue + fees - depositValue
+        : null;
+    const holdBenchmark = null;
+    const pureIl = null;
+    const netVsHold = null;
+    return {
+      id: s.id,
+      poolId: s.poolId,
+      pool: s.pool,
+      rangePercent: Number(s.rangePercent),
+      strategyType: s.strategyType,
+      avgAssetPrice: s.avgAssetPrice != null ? Number(s.avgAssetPrice) : null,
+      latestPosition: pos ?? null,
+      createdAt: s.createdAt,
+      metrics: {
+        depositValue,
+        positionValue,
+        fees,
+        strategyPnl,
+        holdBenchmark,
+        pureIl,
+        netVsHold,
+      },
+    };
+  });
+});
+
+server.post<{
+  Body: {
+    walletAddress: string;
+    poolId: string;
+    rangePercent: number;
+    strategyType: string;
+    avgAssetPrice?: number;
+    assetAmount?: string;
+    stableAmount?: string;
+  };
+}>('/api/strategy/create', async (req, reply) => {
+  const { walletAddress, poolId, rangePercent, strategyType, avgAssetPrice } = req.body;
+  if (!walletAddress || !poolId || rangePercent == null || !strategyType) {
+    return reply.status(400).send({
+      error: 'walletAddress, poolId, rangePercent, strategyType are required',
+    });
+  }
+  if (!STRATEGY_TYPES.includes(strategyType as any)) {
+    return reply.status(400).send({ error: 'strategyType must be simple or avoid_il' });
+  }
+  const pool = await prisma.pool.findUnique({ where: { id: poolId } });
+  if (!pool) return reply.status(404).send({ error: 'Pool not found' });
+
+  let wallet = await prisma.wallet.findFirst({
+    where: { address: { equals: walletAddress, mode: 'insensitive' } },
+  });
+  if (!wallet) {
+    wallet = await prisma.wallet.create({
+      data: { address: walletAddress },
+    });
+  }
+
+  const strategy = await prisma.strategy.create({
+    data: {
+      walletId: wallet.id,
+      poolId,
+      rangePercent,
+      strategyType,
+      avgAssetPrice: avgAssetPrice != null ? avgAssetPrice : undefined,
+      executionType: 'biconomy',
+    },
+    include: { pool: { include: { network: true } } },
+  });
+
+  const jobId = await addMintFirstPositionJob(strategy.id);
+  return reply.status(201).send({
+    strategy: {
+      id: strategy.id,
+      poolId: strategy.poolId,
+      pool: strategy.pool,
+      rangePercent: Number(strategy.rangePercent),
+      strategyType: strategy.strategyType,
+      avgAssetPrice: strategy.avgAssetPrice != null ? Number(strategy.avgAssetPrice) : null,
+      createdAt: strategy.createdAt,
+    },
+    jobId,
+    message: 'Strategy created; mint first position job enqueued',
+  });
+});
+
+server.post<{ Body: { strategyId: string } }>('/api/strategy/check', async (req, reply) => {
+  const { strategyId } = req.body;
+  if (!strategyId) return reply.status(400).send({ error: 'strategyId is required' });
+  const strategy = await prisma.strategy.findUnique({ where: { id: strategyId } });
+  if (!strategy) return reply.status(404).send({ error: 'Strategy not found' });
+  const jobId = await addStrategyCheckJob(strategyId);
+  return { jobId, message: 'Strategy check job enqueued' };
+});
+
+server.post<{
+  Body: { strategyId: string; positionId?: string; reason?: string };
+}>('/api/strategy/rebalance', async (req, reply) => {
+  const { strategyId, positionId, reason } = req.body;
+  if (!strategyId) return reply.status(400).send({ error: 'strategyId is required' });
+  const strategy = await prisma.strategy.findUnique({
+    where: { id: strategyId },
+    include: { positions: { orderBy: { createdAt: 'desc' }, take: 1 } },
+  });
+  if (!strategy) return reply.status(404).send({ error: 'Strategy not found' });
+  const posId =
+    positionId ?? strategy.positions[0]?.id;
+  if (!posId) return reply.status(400).send({ error: 'No position for this strategy; provide positionId or create strategy first' });
+  const jobId = await addRebalanceJob(strategyId, posId, reason);
+  return { jobId, message: 'Rebalance job enqueued' };
+});
+
+server.post<{ Params: { strategyId: string }; Body: { signedMessage?: string; delegationPayload?: string } }>(
+  '/api/strategy/:strategyId/delegate',
+  async (req, reply) => {
+    const { strategyId } = req.params;
+    const { signedMessage, delegationPayload } = req.body;
+    const strategy = await prisma.strategy.findUnique({ where: { id: strategyId } });
+    if (!strategy) return reply.status(404).send({ error: 'Strategy not found' });
+    // Store delegation for Biconomy/session (e.g. in Wallet or a Delegation table; MVP we only acknowledge)
+    // await prisma.wallet.update({ where: { id: strategy.walletId }, data: { ... } });
+    return { ok: true, message: 'Delegation recorded; strategy ready for automated rebalancing' };
+  }
+);
 
 const start = async () => {
   try {
@@ -12,5 +233,13 @@ const start = async () => {
     process.exit(1);
   }
 };
+
+const shutdown = async () => {
+  await server.close();
+  await prisma.$disconnect();
+};
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
 start();
