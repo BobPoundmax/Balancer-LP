@@ -123,7 +123,7 @@ async function main() {
           },
         });
         console.log(
-          `  Pool: ${token0Symbol}/${token1Symbol} ${feeBps} bps -> ${poolAddress}`
+          `  Pool [${config.name}]: ${token0Symbol}/${token1Symbol} ${feeBps} bps -> ${poolAddress}`
         );
       }
     }

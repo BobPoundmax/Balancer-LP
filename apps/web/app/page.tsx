@@ -97,23 +97,29 @@ export default function Home() {
         {!isConnected ? (
           <>
             <p>Connect wallet to get started.</p>
-            {connectors.map((c) => (
-              <button
-                key={c.uid}
-                onClick={() => connect({ connector: c })}
-                disabled={isConnectPending}
-                style={{ marginRight: 8, padding: '8px 16px' }}
-              >
-                {/* Friendly label for connectors (we currently use only injected) */}
-                {c.id === 'injected'
-                  ? 'Browser wallet (MetaMask, Trust Wallet, Phantom, etc.)'
-                  : c.name}
-              </button>
-            ))}
-            <p style={{ marginTop: 12, fontSize: 14, maxWidth: 420 }}>
-              On mobile, open this Mini App inside your wallet&apos;s browser (for example Trust Wallet
-              or Phantom) and then tap <strong>Browser wallet</strong>.
-            </p>
+            {(() => {
+              const injectedConnector = connectors.find((c) => c.id === 'injected');
+              if (!injectedConnector) return null;
+              const wallets = [
+                { label: 'MetaMask', id: 'metamask' },
+                { label: 'Trust Wallet', id: 'trust' },
+                { label: 'Phantom', id: 'phantom' },
+              ];
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 280 }}>
+                  {wallets.map((w) => (
+                    <button
+                      key={w.id}
+                      onClick={() => connect({ connector: injectedConnector })}
+                      disabled={isConnectPending}
+                      style={{ padding: '12px 16px', textAlign: 'left' }}
+                    >
+                      {w.label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
           </>
         ) : (
           <>

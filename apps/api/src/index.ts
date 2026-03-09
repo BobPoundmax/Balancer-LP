@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import cors from '@fastify/cors';
 import { PrismaClient } from '@prisma/client';
 import {
   addMintFirstPositionJob,
@@ -300,6 +301,7 @@ server.post<{ Params: { strategyId: string }; Body: { signedMessage?: string; de
 
 export const start = async () => {
   try {
+    await server.register(cors, { origin: true }); // allow Mini App origin (e.g. localhost:3000, Telegram)
     await server.listen({ port: 3001, host: '0.0.0.0' });
   } catch (err) {
     server.log.error(err);
