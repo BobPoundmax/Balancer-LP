@@ -1,5 +1,5 @@
 /**
- * ethers v6: Factory, Pool (slot0), sqrtPriceX96→price, NonfungiblePositionManager & SwapRouter stubs.
+ * ethers v6: Factory, Pool (slot0), sqrtPriceX96→price, NonfungiblePositionManager, SwapRouter.
  */
 export const PACKAGE_NAME = '@balancer-lp/blockchain';
 
@@ -12,7 +12,7 @@ export { getSlot0, getPoolPrice } from './pool.js';
 export type { Slot0Result } from './pool.js';
 export { sqrtPriceX96ToPrice } from './price.js';
 
-// NonfungiblePositionManager (stubs)
+// NonfungiblePositionManager
 export {
   getPosition,
   encodeDecreaseLiquidity,
@@ -20,10 +20,12 @@ export {
   encodeMint,
 } from './nonfungible-position-manager.js';
 export type { PositionInfo } from './nonfungible-position-manager.js';
+export { NONFUNGIBLE_POSITION_MANAGER_ABI } from './abis/nonfungible-position-manager.js';
 
-// SwapRouter (stubs)
+// SwapRouter
 export {
   encodeExactInputSingle,
   encodeExactInput,
 } from './swap-router.js';
 export type { ExactInputSingleParams } from './swap-router.js';
+export { SWAP_ROUTER_ABI } from './abis/swap-router.js';

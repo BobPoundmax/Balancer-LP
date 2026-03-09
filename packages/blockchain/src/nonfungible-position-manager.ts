@@ -1,9 +1,5 @@
-/**
- * Stub for Uniswap V3 NonfungiblePositionManager.
- * Used for: positions(), decreaseLiquidity(), collect(), mint().
- * Full implementation will use ethers Contract with NPM ABI when building
- * execution calldata in the Execution Worker.
- */
+import { Contract, Interface, Provider } from 'ethers';
+import { NONFUNGIBLE_POSITION_MANAGER_ABI } from './abis/nonfungible-position-manager.js';
 
 export interface PositionInfo {
   nonce: bigint;
@@ -20,51 +16,80 @@ export interface PositionInfo {
   tokensOwed1: bigint;
 }
 
+const NPM_INTERFACE = new Interface(NONFUNGIBLE_POSITION_MANAGER_ABI as unknown as string[]);
+
 /**
- * Stub: get position details by token id.
- * Real implementation will call NonfungiblePositionManager.positions(tokenId).
+ * Fetches position details by token id from NonfungiblePositionManager.positions(tokenId).
  */
 export async function getPosition(
-  _provider: unknown,
-  _npmAddress: string,
-  _tokenId: bigint
+  provider: Provider,
+  npmAddress: string,
+  tokenId: bigint
 ): Promise<PositionInfo | null> {
-  // TODO: implement with NPM ABI when building execution worker
-  return null;
+  try {
+    const npm = new Contract(npmAddress, NONFUNGIBLE_POSITION_MANAGER_ABI, provider);
+    const result = await npm.positions(tokenId);
+    return {
+      nonce: result[0],
+      operator: result[1],
+      token0: result[2],
+      token1: result[3],
+      fee: Number(result[4]),
+      tickLower: Number(result[5]),
+      tickUpper: Number(result[6]),
+      liquidity: result[7],
+      feeGrowthInside0LastX128: result[8],
+      feeGrowthInside1LastX128: result[9],
+      tokensOwed0: result[10],
+      tokensOwed1: result[11],
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Stub: build decreaseLiquidity calldata.
- * Real implementation will encode call for NonfungiblePositionManager.decreaseLiquidity(DecreaseLiquidityParams).
+ * Builds decreaseLiquidity calldata for NonfungiblePositionManager.decreaseLiquidity(DecreaseLiquidityParams).
  */
 export function encodeDecreaseLiquidity(
-  _tokenId: bigint,
-  _liquidity: bigint,
-  _amount0Min: bigint,
-  _amount1Min: bigint,
-  _deadline: number
+  tokenId: bigint,
+  liquidity: bigint,
+  amount0Min: bigint,
+  amount1Min: bigint,
+  deadline: number
 ): string {
-  return '0x';
+  const params = {
+    tokenId,
+    liquidity,
+    amount0Min,
+    amount1Min,
+    deadline,
+  };
+  return NPM_INTERFACE.encodeFunctionData('decreaseLiquidity', [params]);
 }
 
 /**
- * Stub: build collect calldata.
- * Real implementation will encode NonfungiblePositionManager.collect(CollectParams).
+ * Builds collect calldata for NonfungiblePositionManager.collect(CollectParams).
  */
 export function encodeCollect(
-  _tokenId: bigint,
-  _recipient: string,
-  _amount0Max: bigint,
-  _amount1Max: bigint
+  tokenId: bigint,
+  recipient: string,
+  amount0Max: bigint,
+  amount1Max: bigint
 ): string {
-  return '0x';
+  const params = {
+    tokenId,
+    recipient,
+    amount0Max,
+    amount1Max,
+  };
+  return NPM_INTERFACE.encodeFunctionData('collect', [params]);
 }
 
 /**
- * Stub: build mint calldata for new position.
- * Real implementation will encode NonfungiblePositionManager.mint(MintParams).
+ * Builds mint calldata for NonfungiblePositionManager.mint(MintParams).
  */
-export function encodeMint(_params: {
+export function encodeMint(params: {
   token0: string;
   token1: string;
   fee: number;
@@ -77,5 +102,18 @@ export function encodeMint(_params: {
   recipient: string;
   deadline: number;
 }): string {
-  return '0x';
+  const mintParams = {
+    token0: params.token0,
+    token1: params.token1,
+    fee: params.fee,
+    tickLower: params.tickLower,
+    tickUpper: params.tickUpper,
+    amount0Desired: params.amount0Desired,
+    amount1Desired: params.amount1Desired,
+    amount0Min: params.amount0Min,
+    amount1Min: params.amount1Min,
+    recipient: params.recipient,
+    deadline: params.deadline,
+  };
+  return NPM_INTERFACE.encodeFunctionData('mint', [mintParams]);
 }

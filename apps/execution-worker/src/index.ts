@@ -1,12 +1,25 @@
 /**
- * Execution Worker — BullMQ consumer; decreaseLiquidity → collect → swap → mint.
- * 3 retries with exponential backoff. Uses ExecutionProvider abstraction.
+ * Execution Worker — BullMQ consumer; decreaseLiquidity → collect → mint.
+ * Builds real NPM calldata from strategy + price; calls executionProvider.submitTransaction.
+ * 3 retries with exponential backoff.
  */
 
 import 'dotenv/config';
 import { Worker, Job } from 'bullmq';
+import { JsonRpcProvider } from 'ethers';
 import { PrismaClient } from 'api/prisma';
 import { createBiconomyOrStubProvider } from './BiconomyExecutionProvider.js';
+import {
+  getPosition,
+  buildDecreaseLiquidityCalldata,
+  buildCollectCalldata,
+  buildMintCalldata,
+  computeNewTicks,
+  parseCollectAmountsFromReceipt,
+  parseMintTokenIdFromReceipt,
+  getTokenBalances,
+  type RebalanceContext,
+} from './rebalanceBuilder.js';
 
 const redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';
 const u = new URL(redisUrl);
@@ -25,9 +38,64 @@ async function processMintFirstPosition(job: Job, strategyId: string): Promise<v
     include: { pool: { include: { network: true } }, wallet: true },
   });
   if (!strategy) throw new Error(`Strategy not found: ${strategyId}`);
-  // TODO: build mint calldata from strategy + current price, then executionProvider.submitTransaction
-  // For MVP we only enqueue; actual mint will be implemented with Biconomy.
-  console.log(`[ExecutionWorker] mint_first_position strategy=${strategyId} (stub: no tx yet)`);
+
+  const pool = strategy.pool;
+  const network = pool.network;
+  const recipient = strategy.wallet.smartAccountAddress ?? strategy.wallet.address;
+
+  const priceRow = await prisma.poolPrice.findUnique({
+    where: { chainId_poolAddress: { chainId: network.chainId, poolAddress: pool.poolAddress } },
+  });
+  if (!priceRow?.price) {
+    console.log(`[ExecutionWorker] mint_first_position strategy=${strategyId}: no pool price yet, skipping`);
+    return;
+  }
+  const currentPrice = Number(priceRow.price);
+  const { lowerTick, upperTick } = computeNewTicks(
+    currentPrice,
+    Number(strategy.rangePercent),
+    pool.tickSpacing,
+    strategy.strategyType
+  );
+  const deadline = Math.floor(Date.now() / 1000) + 1200;
+  const amount0Desired = BigInt((job.data as { amount0Desired?: string }).amount0Desired ?? '0');
+  const amount1Desired = BigInt((job.data as { amount1Desired?: string }).amount1Desired ?? '0');
+  if (amount0Desired === 0n && amount1Desired === 0n) {
+    console.log(`[ExecutionWorker] mint_first_position strategy=${strategyId}: amount0Desired/amount1Desired required in job data, skipping submit`);
+    return;
+  }
+  const ctx: RebalanceContext = {
+    chainId: network.chainId,
+    npmAddress: network.nonfungiblePositionManagerAddress,
+    poolToken0: pool.token0Address,
+    poolToken1: pool.token1Address,
+    fee: pool.feeBps,
+    tickSpacing: pool.tickSpacing,
+    rangePercent: Number(strategy.rangePercent),
+    strategyType: strategy.strategyType,
+    recipient,
+  };
+  const mintData = buildMintCalldata(ctx, lowerTick, upperTick, amount0Desired, amount1Desired, deadline);
+  const { txHash } = await executionProvider.submitTransaction({
+    chainId: network.chainId,
+    to: network.nonfungiblePositionManagerAddress,
+    data: mintData,
+    from: recipient,
+  });
+  const provider = new JsonRpcProvider(network.rpcUrl);
+  const receipt = await provider.waitForTransaction(txHash);
+  if (!receipt) throw new Error(`Mint tx ${txHash} not mined`);
+  const newTokenId = parseMintTokenIdFromReceipt(receipt, network.nonfungiblePositionManagerAddress);
+  if (newTokenId === null) throw new Error(`Could not parse mint tokenId from tx ${txHash}`);
+  await prisma.position.create({
+    data: {
+      strategyId: strategy.id,
+      tokenId: String(newTokenId),
+      lowerTick,
+      upperTick,
+    },
+  });
+  console.log(`[ExecutionWorker] mint_first_position strategy=${strategyId} new tokenId=${newTokenId} tx=${txHash}`);
 }
 
 async function processRebalance(
@@ -43,12 +111,15 @@ async function processRebalance(
     },
   });
   if (!position) throw new Error(`Position not found: ${positionId}`);
-  const { strategy } = position;
-  const chainId = strategy.pool.network.chainId;
-  const npmAddress = strategy.pool.network.nonfungiblePositionManagerAddress;
 
-  // TODO: getPosition from chain to get liquidity; encode decreaseLiquidity, collect, swap (if needed), mint
-  // For MVP we only update RebalanceJob status and log.
+  const { strategy } = position;
+  const pool = strategy.pool;
+  const network = pool.network;
+  const chainId = network.chainId;
+  const npmAddress = network.nonfungiblePositionManagerAddress;
+  const recipient = strategy.wallet.smartAccountAddress ?? strategy.wallet.address;
+  const tokenId = BigInt(position.tokenId);
+
   const rebalanceJob = await prisma.rebalanceJob.findFirst({
     where: { strategyId, positionId, status: 'pending' },
     orderBy: { createdAt: 'desc' },
@@ -60,16 +131,120 @@ async function processRebalance(
     });
   }
 
-  console.log(
-    `[ExecutionWorker] rebalance strategy=${strategyId} position=${positionId} chainId=${chainId} npm=${npmAddress} (stub: no tx yet)`
+  const provider = new JsonRpcProvider(network.rpcUrl);
+  const chainPosition = await getPosition(provider, npmAddress, tokenId);
+  if (!chainPosition) throw new Error(`Position ${position.tokenId} not found on chain`);
+
+  const priceRow = await prisma.poolPrice.findUnique({
+    where: { chainId_poolAddress: { chainId, poolAddress: pool.poolAddress } },
+  });
+  if (!priceRow?.price) throw new Error(`No pool price for chain ${chainId} pool ${pool.poolAddress}`);
+  const currentPrice = Number(priceRow.price);
+
+  const { lowerTick, upperTick } = computeNewTicks(
+    currentPrice,
+    Number(strategy.rangePercent),
+    pool.tickSpacing,
+    strategy.strategyType
   );
+  const deadline = Math.floor(Date.now() / 1000) + 1200;
+
+  const ctx: RebalanceContext = {
+    chainId,
+    npmAddress,
+    poolToken0: pool.token0Address,
+    poolToken1: pool.token1Address,
+    fee: pool.feeBps,
+    tickSpacing: pool.tickSpacing,
+    rangePercent: Number(strategy.rangePercent),
+    strategyType: strategy.strategyType,
+    recipient,
+  };
+
+  // 1. decreaseLiquidity
+  const decreaseData = buildDecreaseLiquidityCalldata(
+    tokenId,
+    chainPosition.liquidity,
+    deadline
+  );
+  const { txHash: decreaseTxHash } = await executionProvider.submitTransaction({
+    chainId,
+    to: npmAddress,
+    data: decreaseData,
+    from: recipient,
+  });
+  let receipt = await provider.waitForTransaction(decreaseTxHash);
+  if (!receipt) throw new Error(`decreaseLiquidity tx ${decreaseTxHash} not mined`);
+
+  // 2. collect
+  const collectData = buildCollectCalldata(tokenId, recipient);
+  const { txHash: collectTxHash } = await executionProvider.submitTransaction({
+    chainId,
+    to: npmAddress,
+    data: collectData,
+    from: recipient,
+  });
+  receipt = await provider.waitForTransaction(collectTxHash);
+  if (!receipt) throw new Error(`collect tx ${collectTxHash} not mined`);
+
+  let amount0: bigint;
+  let amount1: bigint;
+  const collected = parseCollectAmountsFromReceipt(receipt, npmAddress, tokenId);
+  if (collected) {
+    amount0 = collected.amount0;
+    amount1 = collected.amount1;
+  } else {
+    const balances = await getTokenBalances(
+      provider,
+      chainPosition.token0,
+      chainPosition.token1,
+      recipient
+    );
+    amount0 = balances.balance0;
+    amount1 = balances.balance1;
+  }
+
+  if (amount0 === 0n && amount1 === 0n) {
+    throw new Error('No tokens collected; cannot mint new position');
+  }
+
+  // 3. mint new position
+  const mintData = buildMintCalldata(ctx, lowerTick, upperTick, amount0, amount1, deadline);
+  const { txHash: mintTxHash } = await executionProvider.submitTransaction({
+    chainId,
+    to: npmAddress,
+    data: mintData,
+    from: recipient,
+  });
+  receipt = await provider.waitForTransaction(mintTxHash);
+  if (!receipt) throw new Error(`mint tx ${mintTxHash} not mined`);
+
+  const newTokenId = parseMintTokenIdFromReceipt(receipt, npmAddress);
+  if (newTokenId === null) throw new Error(`Could not parse mint tokenId from tx ${mintTxHash}`);
+
+  await prisma.position.create({
+    data: {
+      strategyId: strategy.id,
+      tokenId: String(newTokenId),
+      lowerTick,
+      upperTick,
+    },
+  });
 
   if (rebalanceJob) {
     await prisma.rebalanceJob.update({
       where: { id: rebalanceJob.id },
-      data: { status: 'completed', completedAt: new Date() },
+      data: {
+        status: 'completed',
+        completedAt: new Date(),
+        txHash: mintTxHash,
+      },
     });
   }
+
+  console.log(
+    `[ExecutionWorker] rebalance strategy=${strategyId} position=${positionId} newTokenId=${newTokenId} tx=${mintTxHash}`
+  );
 }
 
 const worker = new Worker(
@@ -82,10 +257,9 @@ const worker = new Worker(
       if (!data.positionId) throw new Error('rebalance job missing positionId');
       await processRebalance(job, data.strategyId, data.positionId, data.reason);
     } else if (data.type === 'strategy_check') {
-      // Optional: run strategy check logic inline or no-op (Strategy Engine handles cron)
       console.log(`[ExecutionWorker] strategy_check strategy=${data.strategyId} (no-op)`);
     } else {
-      throw new Error(`Unknown job type: ${(data as any).type}`);
+      throw new Error(`Unknown job type: ${(data as { type?: string }).type}`);
     }
   },
   {
