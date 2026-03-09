@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Env and secrets
+.env
+.env.local
+.env.*.local
+
+# Build and cache
+dist/
+build/
+.next/
+.turbo/
+*.tsbuildinfo
+
+# Logs and debug
+logs/
+*.log
+npm-debug.log*
+
+# IDE and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Prisma
+prisma/migrations/**/migration_lock.toml
+
+# Test and coverage
+coverage/
+.nyc_output/
+
+# Misc
+*.pid
+.cache/
