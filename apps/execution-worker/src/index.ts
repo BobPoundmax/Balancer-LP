@@ -21,6 +21,7 @@ import {
   getTokenBalances,
   type RebalanceContext,
 } from './rebalanceBuilder.js';
+import { notifyTelegram } from './telegramNotify.js';
 
 const redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';
 const u = new URL(redisUrl);
@@ -36,7 +37,7 @@ const executionProvider = createBiconomyOrStubProvider();
 async function processMintFirstPosition(job: Job, strategyId: string): Promise<void> {
   const strategy = await prisma.strategy.findUnique({
     where: { id: strategyId },
-    include: { pool: { include: { network: true } }, wallet: true },
+    include: { pool: { include: { network: true } }, wallet: { include: { user: true } } },
   });
   if (!strategy) throw new Error(`Strategy not found: ${strategyId}`);
 
@@ -118,6 +119,13 @@ async function processMintFirstPosition(job: Job, strategyId: string): Promise<v
     },
   });
   console.log(`[ExecutionWorker] mint_first_position strategy=${strategyId} new tokenId=${newTokenId} tx=${txHash}`);
+  const telegramUserId = strategy.wallet.user?.telegramUserId;
+  if (telegramUserId) {
+    await notifyTelegram(
+      telegramUserId,
+      `✅ <b>Position created</b>\nStrategy ${strategyId.slice(0, 8)}…\nPool: ${strategy.pool.token0Symbol}/${strategy.pool.token1Symbol}\nTx: ${txHash}`
+    );
+  }
 }
 
 async function processRebalance(
@@ -129,7 +137,9 @@ async function processRebalance(
   const position = await prisma.position.findUnique({
     where: { id: positionId },
     include: {
-      strategy: { include: { pool: { include: { network: true } }, wallet: true } },
+      strategy: {
+        include: { pool: { include: { network: true } }, wallet: { include: { user: true } } },
+      },
     },
   });
   if (!position) throw new Error(`Position not found: ${positionId}`);
@@ -267,6 +277,13 @@ async function processRebalance(
   console.log(
     `[ExecutionWorker] rebalance strategy=${strategyId} position=${positionId} newTokenId=${newTokenId} tx=${mintTxHash}`
   );
+  const telegramUserId = strategy.wallet.user?.telegramUserId;
+  if (telegramUserId) {
+    await notifyTelegram(
+      telegramUserId,
+      `✅ <b>Rebalance completed</b>\nStrategy ${strategyId.slice(0, 8)}…\nNew position tokenId: ${newTokenId}\nTx: ${mintTxHash}`
+    );
+  }
 }
 
 const worker = new Worker(
@@ -291,7 +308,23 @@ const worker = new Worker(
 );
 
 worker.on('completed', (job) => console.log(`[ExecutionWorker] Job ${job.id} completed`));
-worker.on('failed', (job, err) => console.error(`[ExecutionWorker] Job ${job?.id} failed:`, err));
+worker.on('failed', async (job, err) => {
+  console.error(`[ExecutionWorker] Job ${job?.id} failed:`, err);
+  if (job?.data?.strategyId) {
+    const strategy = await prisma.strategy.findUnique({
+      where: { id: job.data.strategyId },
+      include: { wallet: { include: { user: true } }, pool: true },
+    });
+    const telegramUserId = strategy?.wallet?.user?.telegramUserId;
+    if (telegramUserId) {
+      const type = (job.data as { type?: string }).type ?? 'job';
+      await notifyTelegram(
+        telegramUserId,
+        `❌ <b>${type === 'mint_first_position' ? 'Mint position' : 'Rebalance'} failed</b>\nStrategy ${job.data.strategyId.slice(0, 8)}…\n${String(err?.message ?? err).slice(0, 200)}`
+      );
+    }
+  }
+});
 
 console.log('[ExecutionWorker] Started, consuming lp-jobs queue');
 

@@ -1,5 +1,13 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
+/** When running inside Telegram Web App, returns initData for API verification (optional). */
+function getTelegramInitDataHeader(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  const initData = (window as any).Telegram?.WebApp?.initData;
+  if (!initData || typeof initData !== 'string') return {};
+  return { 'X-Telegram-Init-Data': initData };
+}
+
 export async function getNetworks() {
   const r = await fetch(`${API_BASE}/api/networks`);
   if (!r.ok) throw new Error('Failed to fetch networks');
@@ -45,7 +53,7 @@ export async function createStrategy(body: {
 }) {
   const r = await fetch(`${API_BASE}/api/strategy/create`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...getTelegramInitDataHeader() },
     body: JSON.stringify(body),
   });
   if (!r.ok) {
@@ -61,7 +69,7 @@ export async function delegateStrategy(
 ) {
   const r = await fetch(`${API_BASE}/api/strategy/${encodeURIComponent(strategyId)}/delegate`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...getTelegramInitDataHeader() },
     body: JSON.stringify(payload ?? {}),
   });
   if (!r.ok) throw new Error('Failed to record delegation');

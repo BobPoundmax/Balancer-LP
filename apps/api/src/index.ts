@@ -6,9 +6,47 @@ import {
   addStrategyCheckJob,
 } from './queues.js';
 import { STRATEGY_TYPES } from '@balancer-lp/shared';
+import {
+  verifyTelegramInitData,
+  parseTelegramUserFromInitData,
+  type TelegramWebAppUser,
+} from './telegram.js';
 
 const prisma = new PrismaClient();
 const server = Fastify({ logger: true });
+
+server.setErrorHandler((err, req, reply) => {
+  if (err instanceof InvalidTelegramInitDataError) {
+    return reply.status(401).send({ error: err.message });
+  }
+  throw err;
+});
+
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? '';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    telegramUser?: TelegramWebAppUser | null;
+  }
+}
+
+export class InvalidTelegramInitDataError extends Error {
+  constructor() {
+    super('Invalid Telegram initData');
+    this.name = 'InvalidTelegramInitDataError';
+  }
+}
+
+/** Optional: when TELEGRAM_BOT_TOKEN is set and X-Telegram-Init-Data is present, verify and attach telegramUser; if invalid throw for 401. */
+async function optionalTelegramInitDataHook(req: any, reply: any) {
+  if (!TELEGRAM_BOT_TOKEN) return;
+  const initData = req.headers['x-telegram-init-data'] as string | undefined;
+  if (!initData) return;
+  if (!verifyTelegramInitData(initData, TELEGRAM_BOT_TOKEN)) {
+    throw new InvalidTelegramInitDataError();
+  }
+  req.telegramUser = parseTelegramUserFromInitData(initData) ?? null;
+}
 
 server.get('/health', async () => ({ ok: true }));
 
@@ -139,7 +177,12 @@ server.post<{
     amount0Desired?: string;
     amount1Desired?: string;
   };
-}>('/api/strategy/create', async (req, reply) => {
+}>(
+  '/api/strategy/create',
+  {
+    preHandler: [optionalTelegramInitDataHook],
+  },
+  async (req, reply) => {
   const { walletAddress, poolId, rangePercent, strategyType, avgAssetPrice, amount0Desired, amount1Desired } = req.body;
   if (!walletAddress || !poolId || rangePercent == null || !strategyType) {
     return reply.status(400).send({
@@ -159,6 +202,14 @@ server.post<{
     wallet = await prisma.wallet.create({
       data: { address: walletAddress },
     });
+  }
+  if (req.telegramUser) {
+    const tid = String(req.telegramUser.id);
+    let user = await prisma.user.findUnique({ where: { telegramUserId: tid } });
+    if (!user) user = await prisma.user.create({ data: { telegramUserId: tid } });
+    if (wallet.userId !== user.id) {
+      await prisma.wallet.update({ where: { id: wallet.id }, data: { userId: user.id } });
+    }
   }
 
   const strategy = await prisma.strategy.create({
@@ -187,7 +238,8 @@ server.post<{
     jobId,
     message: 'Strategy created; mint first position job enqueued',
   });
-});
+  }
+);
 
 server.post<{ Body: { strategyId: string } }>('/api/strategy/check', async (req, reply) => {
   const { strategyId } = req.body;
@@ -217,11 +269,23 @@ server.post<{
 
 server.post<{ Params: { strategyId: string }; Body: { signedMessage?: string; delegationPayload?: string } }>(
   '/api/strategy/:strategyId/delegate',
+  { preHandler: [optionalTelegramInitDataHook] },
   async (req, reply) => {
     const { strategyId } = req.params;
     const { signedMessage, delegationPayload } = req.body;
-    const strategy = await prisma.strategy.findUnique({ where: { id: strategyId } });
+    const strategy = await prisma.strategy.findUnique({
+      where: { id: strategyId },
+      include: { wallet: true },
+    });
     if (!strategy) return reply.status(404).send({ error: 'Strategy not found' });
+    if (req.telegramUser) {
+      const tid = String(req.telegramUser.id);
+      let user = await prisma.user.findUnique({ where: { telegramUserId: tid } });
+      if (!user) user = await prisma.user.create({ data: { telegramUserId: tid } });
+      if (strategy.wallet.userId !== user.id) {
+        await prisma.wallet.update({ where: { id: strategy.walletId }, data: { userId: user.id } });
+      }
+    }
     // Store delegation for Biconomy/session (e.g. in Wallet or a Delegation table; MVP we only acknowledge)
     // await prisma.wallet.update({ where: { id: strategy.walletId }, data: { ... } });
     return { ok: true, message: 'Delegation recorded; strategy ready for automated rebalancing' };
