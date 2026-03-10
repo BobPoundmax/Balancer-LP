@@ -25,7 +25,7 @@ Telegram Mini App + backend for automated management of **Uniswap v3 concentrate
 
 1. **Node.js** 18+ and **npm**.
 2. **PostgreSQL** and **Redis** — either install locally or use Docker (see below).
-3. Copy `.env.example` to `.env` in the repo root and set `DATABASE_URL` and `REDIS_URL` (and optionally RPC/Biconomy vars).
+3. Copy `.env.example` to `.env` in the repo root и заполните все нужные переменные: `DATABASE_URL`, `REDIS_URL`, `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WC_PROJECT_ID` (и при необходимости RPC/Biconomy/Telegram vars).
 
 ### Start PostgreSQL and Redis (Docker)
 
@@ -86,7 +86,7 @@ Integration tests are in `apps/api/src/*.integration.test.ts` (and optionally in
 - **API:** http://localhost:3001 — GET `/` returns a welcome JSON; only `/api/*` and `/health` are used by the Mini App (404 on other paths is expected).
 - **Web (Mini App):** http://localhost:3000
 
-The Mini App calls the API using `NEXT_PUBLIC_API_URL`. For local dev this should be `http://localhost:3001`. Copy `apps/web/.env.example` to `apps/web/.env.local` and set `NEXT_PUBLIC_API_URL="http://localhost:3001"` (the app also defaults to this if the variable is unset).
+The Mini App calls the API using `NEXT_PUBLIC_API_URL`. For local dev this should be `http://localhost:3001`. Все переменные окружения (включая `NEXT_PUBLIC_API_URL` и `NEXT_PUBLIC_WC_PROJECT_ID` для WalletConnect) задаются в корневом `.env` (на основе `.env.example`); отдельные `.env`-файлы внутри `apps/web` не используются.
 
 ### Execution (Biconomy) and on-chain positions
 

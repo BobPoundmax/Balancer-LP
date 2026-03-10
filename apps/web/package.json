@@ -12,6 +12,7 @@
   "dependencies": {
     "@tanstack/react-query": "^5.17.0",
     "@telegram-apps/sdk": "^1.1.0",
+    "@walletconnect/ethereum-provider": "^2.23.8",
     "fastify": "5.8.2",
     "next": "^16.1.6",
     "react": "^18.2.0",
