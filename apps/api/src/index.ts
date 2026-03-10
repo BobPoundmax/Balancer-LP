@@ -201,7 +201,7 @@ server.post<{
     });
   }
   if (!STRATEGY_TYPES.includes(strategyType as any)) {
-    return reply.status(400).send({ error: 'strategyType must be simple or avoid_il' });
+    return reply.status(400).send({ error: 'strategyType must be one of: simple, swap_middle, avoid_il' });
   }
   const pool = await prisma.pool.findUnique({ where: { id: poolId } });
   if (!pool) return reply.status(404).send({ error: 'Pool not found' });

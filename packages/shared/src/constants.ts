@@ -11,7 +11,7 @@ export const FEE_TICK_SPACING: Record<number, number> = {
 export const FEE_BPS_LIST = [500, 3000, 10000] as const;
 export type FeeBps = (typeof FEE_BPS_LIST)[number];
 
-export const STRATEGY_TYPES = ['simple', 'avoid_il'] as const;
+export const STRATEGY_TYPES = ['simple', 'swap_middle', 'avoid_il'] as const;
 export type StrategyType = (typeof STRATEGY_TYPES)[number];
 
 export const REBALANCE_JOB_STATUSES = ['pending', 'processing', 'completed', 'failed'] as const;

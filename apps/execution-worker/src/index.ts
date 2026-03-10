@@ -13,16 +13,18 @@ import { Worker, Job } from 'bullmq';
 import { JsonRpcProvider } from 'ethers';
 import { PrismaClient } from 'api/prisma';
 import { createBiconomyOrStubProvider } from './BiconomyExecutionProvider.js';
-import { encodeApprove } from '@balancer-lp/blockchain';
+import { encodeApprove, encodeExactInputSingle } from '@balancer-lp/blockchain';
 import {
   getPosition,
   buildDecreaseLiquidityCalldata,
   buildCollectCalldata,
   buildMintCalldata,
   computeNewTicks,
+  computeNewTicksForRebalance,
   parseCollectAmountsFromReceipt,
   parseMintTokenIdFromReceipt,
   getTokenBalances,
+  classifyHoldingSide,
   type RebalanceContext,
 } from './rebalanceBuilder.js';
 import { notifyTelegram } from './telegramNotify.js';
@@ -176,13 +178,6 @@ async function processRebalance(
   });
   if (!priceRow?.price) throw new Error(`No pool price for chain ${chainId} pool ${pool.poolAddress}`);
   const currentPrice = Number(priceRow.price);
-
-  const { lowerTick, upperTick } = computeNewTicks(
-    currentPrice,
-    Number(strategy.rangePercent),
-    pool.tickSpacing,
-    strategy.strategyType
-  );
   const deadline = Math.floor(Date.now() / 1000) + 1200;
 
   const ctx: RebalanceContext = {
@@ -243,6 +238,106 @@ async function processRebalance(
   if (amount0 === 0n && amount1 === 0n) {
     throw new Error('No tokens collected; cannot mint new position');
   }
+
+  // Optional swap step for swap_middle: привести объём к более симметричному вокруг текущей цены.
+  if (strategy.strategyType === 'swap_middle' && pool.network.swapRouterAddress) {
+    const router = pool.network.swapRouterAddress;
+    // Если мы полностью в одном токене — меняем половину на другой токен.
+    try {
+      if (amount0 > 0n && amount1 === 0n) {
+        const amountIn = amount0 / 2n;
+        if (amountIn > 0n) {
+          const approveData = encodeApprove(router, amountIn);
+          const { txHash: approveTx } = await executionProvider.submitTransaction({
+            chainId,
+            to: chainPosition.token0,
+            data: approveData,
+            from: recipient,
+          });
+          await provider.waitForTransaction(approveTx);
+
+          const swapData = encodeExactInputSingle({
+            tokenIn: chainPosition.token0,
+            tokenOut: chainPosition.token1,
+            fee: pool.feeBps,
+            recipient,
+            deadline,
+            amountIn,
+            amountOutMinimum: 0n,
+            sqrtPriceLimitX96: 0n,
+          });
+          const { txHash: swapTx } = await executionProvider.submitTransaction({
+            chainId,
+            to: router,
+            data: swapData,
+            from: recipient,
+          });
+          await provider.waitForTransaction(swapTx);
+          const balancesAfter = await getTokenBalances(
+            provider,
+            chainPosition.token0,
+            chainPosition.token1,
+            recipient
+          );
+          amount0 = balancesAfter.balance0;
+          amount1 = balancesAfter.balance1;
+        }
+      } else if (amount1 > 0n && amount0 === 0n) {
+        const amountIn = amount1 / 2n;
+        if (amountIn > 0n) {
+          const approveData = encodeApprove(router, amountIn);
+          const { txHash: approveTx } = await executionProvider.submitTransaction({
+            chainId,
+            to: chainPosition.token1,
+            data: approveData,
+            from: recipient,
+          });
+          await provider.waitForTransaction(approveTx);
+
+          const swapData = encodeExactInputSingle({
+            tokenIn: chainPosition.token1,
+            tokenOut: chainPosition.token0,
+            fee: pool.feeBps,
+            recipient,
+            deadline,
+            amountIn,
+            amountOutMinimum: 0n,
+            sqrtPriceLimitX96: 0n,
+          });
+          const { txHash: swapTx } = await executionProvider.submitTransaction({
+            chainId,
+            to: router,
+            data: swapData,
+            from: recipient,
+          });
+          await provider.waitForTransaction(swapTx);
+          const balancesAfter = await getTokenBalances(
+            provider,
+            chainPosition.token0,
+            chainPosition.token1,
+            recipient
+          );
+          amount0 = balancesAfter.balance0;
+          amount1 = balancesAfter.balance1;
+        }
+      }
+    } catch (err) {
+      console.error(
+        `[ExecutionWorker] swap_middle swap failed for strategy=${strategyId} position=${positionId}:`,
+        err
+      );
+      // Продолжаем без свапа: используем то, что собрали.
+    }
+  }
+
+  const side = classifyHoldingSide(amount0, amount1, pool.token0Symbol, pool.token1Symbol);
+  const { lowerTick, upperTick } = computeNewTicksForRebalance(
+    currentPrice,
+    Number(strategy.rangePercent),
+    pool.tickSpacing,
+    strategy.strategyType,
+    side
+  );
 
   // 3. mint new position
   const mintData = buildMintCalldata(ctx, lowerTick, upperTick, amount0, amount1, deadline);

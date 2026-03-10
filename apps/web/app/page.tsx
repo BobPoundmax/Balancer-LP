@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useAccount, useConnect, useDisconnect, useReadContract } from 'wagmi';
+import { useAccount, useBalance, useConnect, useDisconnect, useReadContract } from 'wagmi';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { parseUnits, formatUnits } from 'viem';
 import {
@@ -33,6 +33,9 @@ const PAIR_OPTIONS: { label: string; asset: string; stable: string }[] = [
 ];
 
 const FEE_TIERS = [500, 3000, 10000] as const;
+
+/** Chain IDs where WETH is wrapped native ETH; we show native + WETH as available balance. */
+const NATIVE_ETH_CHAIN_IDS = new Set([42161, 8453, 10]); // Arbitrum, Base, Optimism
 
 type StrategyItem = {
   id: string;
@@ -178,7 +181,7 @@ export default function Home() {
   const [selectedPoolId, setSelectedPoolId] = useState<string | null>(null);
   const [selectedPool, setSelectedPool] = useState<any>(null);
   const [rangePercent, setRangePercent] = useState<string>('1');
-  const [strategyType, setStrategyType] = useState<'simple' | 'avoid_il'>('simple');
+  const [strategyType, setStrategyType] = useState<'simple' | 'swap_middle' | 'avoid_il'>('simple');
   const [avgAssetPrice, setAvgAssetPrice] = useState<string>('');
   const [assetAmount, setAssetAmount] = useState<string>('');
   const [stableAmount, setStableAmount] = useState<string>('');
@@ -230,7 +233,7 @@ export default function Home() {
   });
 
   const paramsBalanceEnabled =
-    step === 'params' &&
+    (step === 'params' || step === 'confirm') &&
     !!address &&
     !!selectedPool?.token0Address &&
     !!selectedPool?.token1Address &&
@@ -261,6 +264,24 @@ export default function Home() {
     chainId: selectedPool?.network?.chainId,
     query: { enabled: paramsBalanceEnabled },
   });
+
+  const isWethPoolOnNativeEthChain =
+    paramsBalanceEnabled &&
+    selectedPool?.token0Symbol === 'WETH' &&
+    selectedPool?.network?.chainId != null &&
+    NATIVE_ETH_CHAIN_IDS.has(selectedPool.network.chainId);
+
+  const { data: nativeBalance } = useBalance({
+    address: address ?? undefined,
+    chainId: selectedPool?.network?.chainId,
+    query: { enabled: isWethPoolOnNativeEthChain },
+  });
+
+  const nativeBalanceWei = nativeBalance?.value ?? BigInt(0);
+  const token0BalanceWeiResolved = token0BalanceWei ?? BigInt(0);
+  const effectiveAssetBalanceWei = isWethPoolOnNativeEthChain
+    ? nativeBalanceWei + token0BalanceWeiResolved
+    : token0BalanceWeiResolved;
 
   const createMutation = useMutation({
     mutationFn: createStrategy,
@@ -550,9 +571,10 @@ export default function Home() {
             <label>Strategy</label>
             <select
               value={strategyType}
-              onChange={(e) => setStrategyType(e.target.value as 'simple' | 'avoid_il')}
+              onChange={(e) => setStrategyType(e.target.value as 'simple' | 'swap_middle' | 'avoid_il')}
             >
               <option value="simple">Simple rebalance</option>
+              <option value="swap_middle">Swap middle range</option>
               <option value="avoid_il">Avoid IL</option>
             </select>
           </div>
@@ -568,9 +590,9 @@ export default function Home() {
             </div>
           )}
           <div className="inputGroup">
-            <label>{selectedPool?.token0Symbol ?? 'Asset'} amount</label>
+            <label>{(selectedPairLabel === 'ETH/USDC' || selectedPairLabel === 'ETH/USDT') ? 'ETH' : (selectedPool?.token0Symbol ?? 'Asset')} amount</label>
             <p className="textMuted" style={{ marginBottom: 6 }}>
-              Balance: {token0BalanceError ? '—' : token0BalanceLoading ? '…' : formatUnits(token0BalanceWei ?? BigInt(0), 18)}
+              Balance: {token0BalanceError ? '—' : token0BalanceLoading ? '…' : formatUnits(effectiveAssetBalanceWei, 18)}
             </p>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input
@@ -581,8 +603,8 @@ export default function Home() {
                   const raw = e.target.value;
                   try {
                     const enteredWei = parseUnits(raw === '' ? '0' : raw, 18);
-                    if (token0BalanceWei != null && enteredWei > token0BalanceWei) {
-                      setAssetAmount(formatUnits(token0BalanceWei, 18));
+                    if (enteredWei > effectiveAssetBalanceWei) {
+                      setAssetAmount(formatUnits(effectiveAssetBalanceWei, 18));
                       return;
                     }
                   } catch {
@@ -597,16 +619,16 @@ export default function Home() {
                 type="button"
                 className="btn btnSecondary"
                 onClick={() => {
-                  if (token0BalanceWei !== undefined) setAssetAmount(formatUnits(token0BalanceWei, 18));
+                  setAssetAmount(formatUnits(effectiveAssetBalanceWei, 18));
                 }}
-                disabled={token0BalanceError || token0BalanceWei === undefined || token0BalanceWei === BigInt(0)}
+                disabled={token0BalanceError || (token0BalanceWei === undefined && !isWethPoolOnNativeEthChain) || effectiveAssetBalanceWei === BigInt(0)}
               >
                 Max
               </button>
             </div>
             {(() => {
               try {
-                if (token0BalanceWei != null && assetAmount !== '' && parseUnits(assetAmount || '0', 18) > token0BalanceWei) {
+                if (assetAmount !== '' && parseUnits(assetAmount || '0', 18) > effectiveAssetBalanceWei) {
                   return <p className="textError" style={{ marginTop: 6 }}>Amount exceeds balance</p>;
                 }
               } catch {}
@@ -667,7 +689,7 @@ export default function Home() {
             className="btn btnPrimary"
             disabled={(() => {
               try {
-                if (token0BalanceWei != null && assetAmount !== '' && parseUnits(assetAmount || '0', 18) > token0BalanceWei) return true;
+                if (assetAmount !== '' && parseUnits(assetAmount || '0', 18) > effectiveAssetBalanceWei) return true;
                 if (token1BalanceWei != null && stableAmount !== '' && parseUnits(stableAmount || '0', 6) > token1BalanceWei) return true;
               } catch {}
               return false;
@@ -687,7 +709,7 @@ export default function Home() {
       <main className="app">
         <h2>Confirm strategy</h2>
         <div className="card">
-          <p><strong>Pool:</strong> {selectedPool?.token0Symbol}/{selectedPool?.token1Symbol} <span className="textMuted">({selectedPool?.feeBps} bps)</span></p>
+          <p><strong>Pool:</strong> {(selectedPairLabel === 'ETH/USDC' || selectedPairLabel === 'ETH/USDT') ? 'ETH' : selectedPool?.token0Symbol}/{selectedPool?.token1Symbol} <span className="textMuted">({selectedPool?.feeBps} bps)</span></p>
           <p><strong>Range:</strong> {rangePercent}%</p>
           <p><strong>Current price:</strong> {price != null ? price : '—'}</p>
           <p><strong>Deposit:</strong> asset {assetAmount || '0'}, stable {stableAmount || '0'}</p>
@@ -717,7 +739,7 @@ export default function Home() {
               !address ||
               (() => {
                 try {
-                  if (token0BalanceWei != null && assetAmount !== '' && parseUnits(assetAmount || '0', 18) > token0BalanceWei) return true;
+                  if (assetAmount !== '' && parseUnits(assetAmount || '0', 18) > effectiveAssetBalanceWei) return true;
                   if (token1BalanceWei != null && stableAmount !== '' && parseUnits(stableAmount || '0', 6) > token1BalanceWei) return true;
                 } catch {}
                 return false;
