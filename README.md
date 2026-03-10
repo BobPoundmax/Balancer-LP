@@ -88,6 +88,10 @@ Integration tests are in `apps/api/src/*.integration.test.ts` (and optionally in
 
 The Mini App calls the API using `NEXT_PUBLIC_API_URL`. For local dev this should be `http://localhost:3001`. Copy `apps/web/.env.example` to `apps/web/.env.local` and set `NEXT_PUBLIC_API_URL="http://localhost:3001"` (the app also defaults to this if the variable is unset).
 
+### Execution (Biconomy) and on-chain positions
+
+Without **Biconomy** bundler URL(s) configured in `.env`, the **Execution Worker** runs in stub mode: it does not send real transactions. When you create a strategy and complete the flow, the strategy is saved and a mint job is enqueued, but the worker only logs the action and returns a fake tx hash. No position is opened on Uniswap, and the card in "Open Positions" will show "On-chain position not created yet" with disabled action buttons. To open and manage real positions, set up Biconomy: add per-network bundler URLs in `.env` (e.g. `ARBITRUM_BUNDLER_URL`, `BASE_BUNDLER_URL`, `OPTIMISM_BUNDLER_URL`, `POLYGON_BUNDLER_URL` — see `.env.example`), optionally session key and paymaster, and complete the delegation step in the Mini App.
+
 ### Wallets (Trust Wallet, Phantom, etc.)
 
 - In the Mini App, use the **“Browser wallet (MetaMask, Trust Wallet, Phantom, etc.)”** button.

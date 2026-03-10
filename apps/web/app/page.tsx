@@ -122,6 +122,11 @@ function PositionCard({
       <p className="textMuted">
         Range: {strategy.rangePercent}% | Type: {strategy.strategyType}
       </p>
+      {!hasPosition && (
+        <p className="textMuted" style={{ marginTop: 8 }}>
+          On-chain position not created yet. Complete the delegation step and ensure Biconomy bundler URL for this network is set in .env so the execution worker can submit the mint transaction.
+        </p>
+      )}
       {strategy.latestPosition && (
         <p className="textMuted">Position tokenId: {strategy.latestPosition.tokenId}</p>
       )}

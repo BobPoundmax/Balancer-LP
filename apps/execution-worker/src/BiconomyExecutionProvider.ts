@@ -4,23 +4,41 @@
  * (e.g. via SessionFileStorage). Worker creates a session smart account client per (chainId, accountAddress)
  * and submits real transactions via the bundler.
  *
- * Env: BUNDLER_URL or BICONOMY_BUNDLER_URL, optional BICONOMY_PAYMASTER_URL, optional BICONOMY_SESSION_STORAGE_PATH.
+ * Env: per-network ARBITRUM_BUNDLER_URL, BASE_BUNDLER_URL, OPTIMISM_BUNDLER_URL, POLYGON_BUNDLER_URL;
+ * or single BUNDLER_URL / BICONOMY_BUNDLER_URL as fallback for any chain.
+ * Optional: BICONOMY_PAYMASTER_URL, BICONOMY_SESSION_STORAGE_PATH.
  */
 
 import { SessionFileStorage } from '@biconomy/session-file-storage';
 import type { ExecutionProvider, TransactionRequest } from './ExecutionProvider.js';
 import { StubExecutionProvider } from './ExecutionProvider.js';
 
-const bundlerUrl =
-  process.env.BUNDLER_URL ??
-  process.env.BICONOMY_BUNDLER_URL;
+const CHAIN_BUNDLER_ENV: Record<number, string> = {
+  42161: 'ARBITRUM_BUNDLER_URL',
+  8453: 'BASE_BUNDLER_URL',
+  10: 'OPTIMISM_BUNDLER_URL',
+  137: 'POLYGON_BUNDLER_URL',
+};
+
+function getBundlerUrlForChain(chainId: number): string | undefined {
+  const envKey = CHAIN_BUNDLER_ENV[chainId];
+  const perChain = envKey ? process.env[envKey] : undefined;
+  if (perChain) return perChain;
+  return process.env.BUNDLER_URL ?? process.env.BICONOMY_BUNDLER_URL ?? undefined;
+}
+
+function hasAnyBundlerUrl(): boolean {
+  if (process.env.BUNDLER_URL || process.env.BICONOMY_BUNDLER_URL) return true;
+  return Object.values(CHAIN_BUNDLER_ENV).some((envKey) => process.env[envKey]);
+}
+
 const paymasterUrl =
   process.env.BICONOMY_PAYMASTER_URL ?? undefined;
 const sessionStoragePath = process.env.BICONOMY_SESSION_STORAGE_PATH;
 
 export function createBiconomyOrStubProvider(): ExecutionProvider {
-  if (bundlerUrl) {
-    console.log('[Biconomy] Config present; using Biconomy adapter (real SDK)');
+  if (hasAnyBundlerUrl()) {
+    console.log('[Biconomy] Bundler URL(s) present; using Biconomy adapter (real SDK)');
     return new BiconomyExecutionProvider();
   }
   return new StubExecutionProvider();
@@ -60,6 +78,12 @@ class BiconomyExecutionProvider implements ExecutionProvider {
     let client = this.clientCache.get(key);
     if (client) return client;
 
+    const bundlerUrl = getBundlerUrlForChain(chainId);
+    if (!bundlerUrl) {
+      const envKey = CHAIN_BUNDLER_ENV[chainId] ?? 'BUNDLER_URL';
+      throw new Error(`No Biconomy bundler URL for chain ${chainId}. Set ${envKey} in .env`);
+    }
+
     const biconomy = await import('@biconomy/account');
     const createSessionSmartAccountClient = (biconomy as { createSessionSmartAccountClient?: (config: unknown, session: unknown) => Promise<SessionSmartAccount> })
       .createSessionSmartAccountClient;
@@ -68,7 +92,7 @@ class BiconomyExecutionProvider implements ExecutionProvider {
     }
     const config = {
       accountAddress: accountAddress as `0x${string}`,
-      bundlerUrl: bundlerUrl!,
+      bundlerUrl,
       paymasterUrl,
       chainId,
     };
