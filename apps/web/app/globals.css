@@ -342,3 +342,11 @@ body {
 .openPositionsSection h2 {
   margin-bottom: 16px;
 }
+
+.pairHeader {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--accent);
+  margin: 0 0 8px 0;
+}
+

@@ -20,7 +20,19 @@ import {
 } from '../lib/api';
 import { ERC20_BALANCE_ABI } from '../lib/abis';
 
-type Step = 'connect' | 'network' | 'pool' | 'params' | 'confirm' | 'delegate';
+type Step = 'connect' | 'network' | 'pair' | 'fee' | 'params' | 'confirm' | 'delegate';
+
+/** Pair options for selection (asset/stable). ETH displays for WETH pool. */
+const PAIR_OPTIONS: { label: string; asset: string; stable: string }[] = [
+  { label: 'ETH/USDC', asset: 'WETH', stable: 'USDC' },
+  { label: 'WETH/USDC', asset: 'WETH', stable: 'USDC' },
+  { label: 'WBTC/USDC', asset: 'WBTC', stable: 'USDC' },
+  { label: 'ETH/USDT', asset: 'WETH', stable: 'USDT' },
+  { label: 'WETH/USDT', asset: 'WETH', stable: 'USDT' },
+  { label: 'WBTC/USDT', asset: 'WBTC', stable: 'USDT' },
+];
+
+const FEE_TIERS = [500, 3000, 10000] as const;
 
 type StrategyItem = {
   id: string;
@@ -161,6 +173,8 @@ function PositionCard({
 export default function Home() {
   const [step, setStep] = useState<Step>('connect');
   const [selectedChainId, setSelectedChainId] = useState<number | null>(null);
+  const [selectedPairLabel, setSelectedPairLabel] = useState<string>('');
+  const [selectedPair, setSelectedPair] = useState<{ asset: string; stable: string } | null>(null);
   const [selectedPoolId, setSelectedPoolId] = useState<string | null>(null);
   const [selectedPool, setSelectedPool] = useState<any>(null);
   const [rangePercent, setRangePercent] = useState<string>('1');
@@ -195,10 +209,10 @@ export default function Home() {
     queryFn: getNetworks,
     enabled: apiUp,
   });
-  const { data: pools = [] } = useQuery({
+  const { data: pools = [], isLoading: poolsLoading } = useQuery({
     queryKey: ['pools', selectedChainId],
     queryFn: () => getPools(selectedChainId ?? undefined),
-    enabled: step !== 'connect' && step !== 'network',
+    enabled: !!selectedChainId && (step === 'pair' || step === 'fee'),
   });
   const { data: poolPrice } = useQuery({
     queryKey: ['poolPrice', selectedPool?.network?.chainId, selectedPool?.poolAddress],
@@ -373,7 +387,7 @@ export default function Home() {
                   className="listItemBtn"
                   onClick={() => {
                     setSelectedChainId(n.chainId);
-                    setStep('pool');
+                    setStep('pair');
                   }}
                 >
                   {n.name} <span className="textMuted">(chainId: {n.chainId})</span>
@@ -397,32 +411,120 @@ export default function Home() {
     );
   }
 
-  if (step === 'pool') {
-    const filtered = selectedChainId
-      ? pools.filter((p: any) => p.network?.chainId === selectedChainId)
-      : pools;
+  if (step === 'pair') {
+    const networkPools = selectedChainId
+      ? (pools as any[]).filter((p) => p.network?.chainId === selectedChainId)
+      : [];
+    if (poolsLoading) {
+      return (
+        <main className="app">
+          <h2>Select pair</h2>
+          <p className="textMuted">Loading pairs…</p>
+          <div className="actionsRow">
+            <button type="button" onClick={() => setStep('network')} className="btn btnGhost">Back</button>
+          </div>
+        </main>
+      );
+    }
+    const existingPairKeys = new Set(
+      networkPools.map((p: any) => {
+        const a = p.token0Symbol;
+        const b = p.token1Symbol;
+        return a < b ? `${a}-${b}` : `${b}-${a}`;
+      })
+    );
+    const availablePairs = PAIR_OPTIONS.filter((opt) =>
+      existingPairKeys.has(opt.asset < opt.stable ? `${opt.asset}-${opt.stable}` : `${opt.stable}-${opt.asset}`)
+    );
     return (
       <main className="app">
-        <h2>Select pool</h2>
+        <h2>Select pair</h2>
         <ul className="cardList">
-          {filtered.map((p: any) => (
-            <li key={p.id}>
+          {availablePairs.map((opt) => (
+            <li key={opt.label}>
               <button
                 type="button"
                 className="listItemBtn"
                 onClick={() => {
-                  setSelectedPoolId(p.id);
-                  setSelectedPool(p);
-                  setStep('params');
+                  setSelectedPair(opt);
+                  setSelectedPairLabel(opt.label);
+                  setStep('fee');
                 }}
               >
-                {p.token0Symbol}/{p.token1Symbol} <span className="textMuted">— {p.feeBps} bps</span>
+                {opt.label}
               </button>
             </li>
           ))}
         </ul>
+        {availablePairs.length === 0 && !!(pools as any[]).length && (
+          <p className="textMuted">No pairs for this network. Run seed to add USDC/USDT pools.</p>
+        )}
         <div className="actionsRow">
-          <button type="button" onClick={() => setStep('network')} className="btn btnGhost">Back</button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedPair(null);
+              setSelectedPairLabel('');
+              setStep('network');
+            }}
+            className="btn btnGhost"
+          >
+            Back
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  if (step === 'fee') {
+    const networkPools = selectedChainId
+      ? (pools as any[]).filter((p) => p.network?.chainId === selectedChainId)
+      : [];
+    const { asset, stable } = selectedPair || { asset: '', stable: '' };
+    const pairPools = networkPools.filter(
+      (p: any) =>
+        (p.token0Symbol === asset && p.token1Symbol === stable) ||
+        (p.token0Symbol === stable && p.token1Symbol === asset)
+    );
+    return (
+      <main className="app">
+        <p className="pairHeader">{selectedPairLabel}</p>
+        <h2>Select fee</h2>
+        <ul className="cardList">
+          {FEE_TIERS.map((feeBps) => {
+            const pool = pairPools.find((p: any) => p.feeBps === feeBps);
+            return (
+              <li key={feeBps}>
+                <button
+                  type="button"
+                  className="listItemBtn"
+                  onClick={() => {
+                    if (pool) {
+                      setSelectedPoolId(pool.id);
+                      setSelectedPool(pool);
+                      setStep('params');
+                    }
+                  }}
+                  disabled={!pool}
+                >
+                  {feeBps} bps {pool ? '' : <span className="textMuted">(not available)</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="actionsRow">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedPoolId(null);
+              setSelectedPool(null);
+              setStep('pair');
+            }}
+            className="btn btnGhost"
+          >
+            Back
+          </button>
         </div>
       </main>
     );
@@ -431,6 +533,7 @@ export default function Home() {
   if (step === 'params') {
     return (
       <main className="app">
+        {selectedPairLabel && <p className="pairHeader">{selectedPairLabel}</p>}
         <h2>Strategy parameters</h2>
         <div className="card">
           <div className="inputGroup">
@@ -465,7 +568,7 @@ export default function Home() {
             </div>
           )}
           <div className="inputGroup">
-            <label>Asset amount</label>
+            <label>{selectedPool?.token0Symbol ?? 'Asset'} amount</label>
             <p className="textMuted" style={{ marginBottom: 6 }}>
               Balance: {token0BalanceError ? '—' : token0BalanceLoading ? '…' : formatUnits(token0BalanceWei ?? BigInt(0), 18)}
             </p>
@@ -511,7 +614,7 @@ export default function Home() {
             })()}
           </div>
           <div className="inputGroup">
-            <label>Stable amount</label>
+            <label>{selectedPool?.token1Symbol ?? 'Stable'} amount</label>
             <p className="textMuted" style={{ marginBottom: 6 }}>
               Balance: {token1BalanceError ? '—' : token1BalanceLoading ? '…' : formatUnits(token1BalanceWei ?? BigInt(0), 6)}
             </p>
@@ -572,7 +675,7 @@ export default function Home() {
           >
             Next
           </button>
-          <button type="button" onClick={() => setStep('pool')} className="btn btnGhost">Back</button>
+          <button type="button" onClick={() => setStep('fee')} className="btn btnGhost">Back</button>
         </div>
       </main>
     );

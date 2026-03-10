@@ -11,6 +11,15 @@ const FACTORY_ABI = [
   'function getPool(address tokenA, address tokenB, uint24 fee) view returns (address pool)',
 ];
 
+/** Delay between RPC calls to avoid rate limits. */
+const RPC_DELAY_MS = 400;
+/** Delay after finishing all pools on one network before switching to the next. */
+const NETWORK_PAUSE_MS = 1000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function sortTokenAddresses(a: string, b: string): [string, string] {
   return a.toLowerCase() < b.toLowerCase() ? [a, b] : [b, a];
 }
@@ -59,12 +68,15 @@ async function main() {
     console.log(`Network: ${config.name} (${config.chainId}) -> ${network.id}`);
   }
 
-  const pairs: { asset: 'WETH' | 'WBTC'; stable: 'USDC' }[] = [
+  const pairs: { asset: 'WETH' | 'WBTC'; stable: 'USDC' | 'USDT' }[] = [
     { asset: 'WETH', stable: 'USDC' },
     { asset: 'WBTC', stable: 'USDC' },
+    { asset: 'WETH', stable: 'USDT' },
+    { asset: 'WBTC', stable: 'USDT' },
   ];
 
   for (const [netKey, config] of Object.entries(NETWORK_DEFAULTS)) {
+    await sleep(NETWORK_PAUSE_MS);
     const networkId = networkIds[netKey];
     const netProvider = new JsonRpcProvider(getRpcUrl(netKey));
     const netFactory = new Contract(
@@ -75,8 +87,12 @@ async function main() {
     const { tokens } = config;
 
     for (const { asset, stable } of pairs) {
-      const tokenA = tokens[asset];
       const tokenB = tokens[stable];
+      if (!tokenB) {
+        console.warn(`No ${stable} token on ${config.name}, skipping ${asset}/${stable}`);
+        continue;
+      }
+      const tokenA = tokens[asset];
       const [token0Address, token1Address] = sortTokenAddresses(tokenA, tokenB);
       const { token0Symbol, token1Symbol } = pairSymbols(
         token0Address,
@@ -85,11 +101,21 @@ async function main() {
       );
 
       for (const { feeBps, tickSpacing } of FEE_TIERS) {
-        const poolAddress = await netFactory.getPool(
-          token0Address,
-          token1Address,
-          feeBps
-        );
+        let poolAddress: string;
+        try {
+          await sleep(RPC_DELAY_MS);
+          poolAddress = await netFactory.getPool(
+            token0Address,
+            token1Address,
+            feeBps
+          );
+        } catch (err) {
+          console.warn(
+            `RPC error for ${asset}/${stable} fee ${feeBps} on ${config.name}, skipping:`,
+            err instanceof Error ? err.message : String(err)
+          );
+          continue;
+        }
         if (
           !poolAddress ||
           poolAddress === '0x0000000000000000000000000000000000000000'

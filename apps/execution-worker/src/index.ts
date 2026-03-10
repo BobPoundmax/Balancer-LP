@@ -304,6 +304,10 @@ const worker =
       await processRebalance(job, data.strategyId, data.positionId, data.reason);
     } else if (data.type === 'strategy_check') {
       console.log(`[ExecutionWorker] strategy_check strategy=${data.strategyId} (no-op)`);
+    } else if (data.type === 'claim_fees' || data.type === 'close_position') {
+      throw new Error(
+        `Job type "${data.type}" is not implemented yet. Only mint_first_position and rebalance are supported.`
+      );
     } else {
       throw new Error(`Unknown job type: ${(data as { type?: string }).type}`);
     }

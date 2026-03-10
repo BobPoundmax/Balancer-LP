@@ -20,6 +20,7 @@ export interface NetworkDefaults {
     WETH: string;
     USDC: string;
     WBTC: string;
+    USDT?: string; // optional; not all networks have USDT pool
   };
 }
 
@@ -35,6 +36,7 @@ export const NETWORK_DEFAULTS: Record<string, NetworkDefaults> = {
       WETH: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
       USDC: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
       WBTC: '0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f',
+      USDT: '0xFd086bC7CD5C481DCC9C85E478A1C0b69FCbb9',
     },
   },
   base: {
@@ -48,6 +50,7 @@ export const NETWORK_DEFAULTS: Record<string, NetworkDefaults> = {
       WETH: '0x4200000000000000000000000000000000000006',
       USDC: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
       WBTC: '0x1ceA84203673764244E05693e42E6Ace62bE9BA5',
+      USDT: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2',
     },
   },
   optimism: {
@@ -61,6 +64,7 @@ export const NETWORK_DEFAULTS: Record<string, NetworkDefaults> = {
       WETH: '0x4200000000000000000000000000000000000006',
       USDC: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85',
       WBTC: '0x68f180fcce6836688e9084f035309e29bf0a2095',
+      USDT: '0x94b008aA00579c1307B0EF2c499aD98a8ce58e58',
     },
   },
   polygon: {
@@ -74,6 +78,7 @@ export const NETWORK_DEFAULTS: Record<string, NetworkDefaults> = {
       WETH: '0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619',
       USDC: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359',
       WBTC: '0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6',
+      USDT: '0xc2132D05D31c914a87C6611C10748AEb04B58e8F',
     },
   },
 };

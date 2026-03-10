@@ -85,6 +85,7 @@ model Strategy {
   wallet          Wallet    @relation(fields: [walletId], references: [id], onDelete: Cascade)
   poolId          String
   pool            Pool      @relation(fields: [poolId], references: [id], onDelete: Restrict)
+  poolVersion     String?   @default("v3") // "v2" | "v3" | "v4"; only v3 supported by workers for now
   rangePercent    Decimal   @db.Decimal(10, 4) // λ in percent
   strategyType    String    // "simple" | "avoid_il"
   avgAssetPrice   Decimal?  @db.Decimal(78, 18)
