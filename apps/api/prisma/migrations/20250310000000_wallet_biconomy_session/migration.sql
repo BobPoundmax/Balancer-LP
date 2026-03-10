@@ -1,0 +1,5 @@
+-- AlterTable
+ALTER TABLE "Wallet" ADD COLUMN IF NOT EXISTS "biconomySessionData" JSONB;
+ALTER TABLE "Wallet" ADD COLUMN IF NOT EXISTS "biconomySignersData" JSONB;
+ALTER TABLE "Wallet" ADD COLUMN IF NOT EXISTS "authMessage" TEXT;
+ALTER TABLE "Wallet" ADD COLUMN IF NOT EXISTS "authSignature" TEXT;

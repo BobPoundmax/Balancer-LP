@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useAccount, useBalance, useConnect, useDisconnect, useReadContract } from 'wagmi';
+import { useAccount, useBalance, useConnect, useDisconnect, useReadContract, useSignMessage } from 'wagmi';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { parseUnits, formatUnits } from 'viem';
 import {
@@ -11,8 +11,11 @@ import {
   getPools,
   getPoolPrice,
   getPositions,
+  getWalletSession,
+  saveWalletSession,
   createStrategy,
   delegateStrategy,
+  type DelegatePayload,
   rebalanceStrategy,
   claimFees,
   closePosition,
@@ -236,6 +239,21 @@ export default function Home() {
     queryFn: () => getPositions(address!),
     enabled: !!address && step === 'connect',
   });
+  const { data: walletSession, refetch: refetchWalletSession } = useQuery({
+    queryKey: ['walletSession', address],
+    queryFn: () => getWalletSession(address!),
+    enabled: !!address && step === 'connect',
+  });
+  const [signSkipped, setSignSkipped] = useState(false);
+  const { signMessageAsync, isPending: isSignPending } = useSignMessage();
+  const saveSessionMutation = useMutation({
+    mutationFn: saveWalletSession,
+    onSuccess: () => {
+      refetchWalletSession();
+    },
+  });
+  const hasAuthSignature = !!walletSession?.hasAuthSignature;
+  const showSignSessionCard = isConnected && step === 'connect' && !signSkipped && !hasAuthSignature;
 
   const paramsBalanceEnabled =
     (step === 'params' || step === 'confirm') &&
@@ -297,7 +315,7 @@ export default function Home() {
   });
 
   const delegateMutation = useMutation({
-    mutationFn: () => delegateStrategy(createdStrategyId!),
+    mutationFn: (payload?: DelegatePayload) => delegateStrategy(createdStrategyId!, payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['positions', address] });
       setStep('connect');
@@ -325,6 +343,49 @@ export default function Home() {
                 </button>
               ))}
             </div>
+          </div>
+        ) : showSignSessionCard ? (
+          <div className="card" style={{ marginTop: 24 }}>
+            <h2 style={{ marginTop: 0 }}>Sign session</h2>
+            <p className="textMuted" style={{ marginBottom: 16 }}>
+              Sign once to authorize the bot to execute rebalancing for your wallet. The signature is stored securely and used only for this app.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btnPrimary"
+                disabled={isSignPending || saveSessionMutation.isPending}
+                onClick={async () => {
+                  if (!address) return;
+                  const message = `I authorize Balancer LP Bot to manage my positions.\nTimestamp: ${Date.now()}`;
+                  try {
+                    const signature = await signMessageAsync({ message });
+                    await saveSessionMutation.mutateAsync({
+                      walletAddress: address,
+                      authMessage: message,
+                      authSignature: signature,
+                    });
+                  } catch (err) {
+                    console.error(err);
+                    saveSessionMutation.reset();
+                  }
+                }}
+              >
+                {isSignPending || saveSessionMutation.isPending ? 'Signing…' : 'Sign session'}
+              </button>
+              <button
+                type="button"
+                className="btn btnSecondary"
+                onClick={() => setSignSkipped(true)}
+              >
+                Skip for now
+              </button>
+            </div>
+            {saveSessionMutation.isError && (
+              <p className="textError" style={{ marginTop: 12 }}>
+                {(saveSessionMutation.error as Error).message}
+              </p>
+            )}
           </div>
         ) : (
           <>
@@ -767,7 +828,9 @@ export default function Home() {
       <main className="app">
         <h2>Approve automated rebalancing</h2>
         <div className="card">
-          <p className="textMuted">Allow the bot to rebalance this strategy when price leaves the range. You sign once; rebalances run automatically.</p>
+          <p className="textMuted">
+            Allow the bot to rebalance this strategy when price leaves the range. You sign a session once in your wallet; the signed data is stored securely (in the database) and used only for automated rebalancing.
+          </p>
         </div>
         <div className="actionsRow">
           <button

@@ -38,7 +38,26 @@ const connection = {
 };
 
 const prisma = new PrismaClient();
-const executionProvider = createBiconomyOrStubProvider();
+
+async function getSessionFromDb(accountAddress: string): Promise<{ sessionData: unknown; signersData: unknown } | null> {
+  const addr = accountAddress.toLowerCase();
+  const wallet = await prisma.wallet.findFirst({
+    where: {
+      OR: [
+        { address: { equals: addr, mode: 'insensitive' } },
+        { smartAccountAddress: { equals: addr, mode: 'insensitive' } },
+      ],
+    },
+    select: { biconomySessionData: true, biconomySignersData: true },
+  });
+  if (!wallet || (wallet.biconomySessionData == null && wallet.biconomySignersData == null)) return null;
+  return {
+    sessionData: wallet.biconomySessionData ?? undefined,
+    signersData: wallet.biconomySignersData ?? undefined,
+  };
+}
+
+const executionProvider = createBiconomyOrStubProvider({ getSessionFromDb });
 
 export async function processMintFirstPosition(job: Job, strategyId: string): Promise<void> {
   const strategy = await prisma.strategy.findUnique({
@@ -86,7 +105,8 @@ export async function processMintFirstPosition(job: Job, strategyId: string): Pr
   const mintData = buildMintCalldata(ctx, lowerTick, upperTick, amount0Desired, amount1Desired, deadline);
 
   // Batched approve + mint: one userOp does approve(token0), approve(token1), mint() so user does not sign approve in Mini App.
-  const submitBatch = executionProvider.submitBatch;
+  // IMPORTANT: bind submitBatch to preserve `this` (BiconomyExecutionProvider instance).
+  const submitBatch = executionProvider.submitBatch?.bind(executionProvider);
   let txHash: string;
   if (submitBatch) {
     const approve0 = encodeApprove(network.nonfungiblePositionManagerAddress, amount0Desired);
@@ -134,6 +154,12 @@ export async function processMintFirstPosition(job: Job, strategyId: string): Pr
   }
 }
 
+/**
+ * Rebalance: decrease liquidity → collect (fees + all tokens) → optional swap to target proportion →
+ * mint new position with new range from current price. Runs for both automatic (strategy-engine) and
+ * manual (user) triggers; no "price in range" check here — manual rebalance always recreates the
+ * position at current mid with swap to the right proportion when needed.
+ */
 async function processRebalance(
   job: Job,
   strategyId: string,

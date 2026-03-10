@@ -90,7 +90,12 @@ The Mini App calls the API using `NEXT_PUBLIC_API_URL`. For local dev this shoul
 
 ### Execution (Biconomy) and on-chain positions
 
-Without **Biconomy** bundler URL(s) configured in `.env`, the **Execution Worker** runs in stub mode: it does not send real transactions. When you create a strategy and complete the flow, the strategy is saved and a mint job is enqueued, but the worker only logs the action and returns a fake tx hash. No position is opened on Uniswap, and the card in "Open Positions" will show "On-chain position not created yet" with disabled action buttons. To open and manage real positions, set up Biconomy: add per-network bundler URLs in `.env` (e.g. `ARBITRUM_BUNDLER_URL`, `BASE_BUNDLER_URL`, `OPTIMISM_BUNDLER_URL`, `POLYGON_BUNDLER_URL` — see `.env.example`), optionally session key and paymaster, and complete the delegation step in the Mini App.
+Without **Biconomy** bundler URL(s) configured in `.env`, the **Execution Worker** runs in stub mode: it does not send real transactions. When you create a strategy and complete the flow, the strategy is saved and a mint job is enqueued, but the worker only logs the action and returns a fake tx hash. No position is opened on Uniswap, and the card in "Open Positions" will show "On-chain position not created yet" with disabled action buttons.
+
+To open and manage real positions:
+
+1. Add per-network bundler URLs in `.env` (e.g. `ARBITRUM_BUNDLER_URL`, `BASE_BUNDLER_URL`, `OPTIMISM_BUNDLER_URL`, `POLYGON_BUNDLER_URL` — see `.env.example`). Use the same path for `BICONOMY_SESSION_STORAGE_PATH` on both API and execution-worker (default `./sessionStorageData`).
+2. **Session signer:** Each user must sign a Biconomy session once (in the Mini App or via a script). The signed session data is stored in the database (`Wallet.biconomySessionData`, `Wallet.biconomySignersData`) and optionally under `BICONOMY_SESSION_STORAGE_PATH`. The execution worker loads session from the DB and syncs it to the session storage path before creating the Biconomy client. If you see **"Session signer is not provided"**, no session has been saved for that wallet. The Mini App should: (1) create a Biconomy session (user signs in their wallet once), (2) send the resulting `sessionData` and `signersData` to `POST /api/strategy/:id/delegate` with body `{ sessionData, signersData }`. The API saves them to the Wallet record and to the session storage path. Until the Mini App implements Biconomy session creation, you can create and store the session by other means (e.g. a script that uses Biconomy SDK and then calls the delegate API with the session payload).
 
 ### Wallets (Trust Wallet, Phantom, etc.)
 

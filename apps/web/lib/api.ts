@@ -47,6 +47,38 @@ export async function getPositions(walletAddress: string) {
   return r.json();
 }
 
+/** GET /api/wallet/session — check if wallet has session or auth signature */
+export async function getWalletSession(walletAddress: string): Promise<{
+  hasSession: boolean;
+  hasAuthSignature: boolean;
+}> {
+  const r = await fetch(
+    `${API_BASE}/api/wallet/session?wallet=${encodeURIComponent(walletAddress)}`
+  );
+  if (!r.ok) throw new Error('Failed to fetch wallet session');
+  return r.json();
+}
+
+/** POST /api/wallet/session — save auth signature and/or Biconomy session (by wallet address) */
+export async function saveWalletSession(payload: {
+  walletAddress: string;
+  authMessage?: string;
+  authSignature?: string;
+  sessionData?: unknown;
+  signersData?: unknown;
+}) {
+  const r = await fetch(`${API_BASE}/api/wallet/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getTelegramInitDataHeader() },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error((e as { error?: string }).error ?? 'Failed to save session');
+  }
+  return r.json();
+}
+
 export async function createStrategy(body: {
   walletAddress: string;
   poolId: string;
@@ -71,16 +103,25 @@ export async function createStrategy(body: {
   return r.json();
 }
 
-export async function delegateStrategy(
-  strategyId: string,
-  payload?: { signedMessage?: string; delegationPayload?: string }
-) {
+export type DelegatePayload = {
+  signedMessage?: string;
+  delegationPayload?: string;
+  /** Biconomy session data (user signs once in the app). Stored in DB and used by the execution worker. */
+  sessionData?: unknown;
+  /** Biconomy signers data for the session. */
+  signersData?: unknown;
+};
+
+export async function delegateStrategy(strategyId: string, payload?: DelegatePayload) {
   const r = await fetch(`${API_BASE}/api/strategy/${encodeURIComponent(strategyId)}/delegate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getTelegramInitDataHeader() },
     body: JSON.stringify(payload ?? {}),
   });
-  if (!r.ok) throw new Error('Failed to record delegation');
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error((e as { error?: string }).error ?? 'Failed to record delegation');
+  }
   return r.json();
 }
 

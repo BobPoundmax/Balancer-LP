@@ -36,10 +36,14 @@ const paymasterUrl =
   process.env.BICONOMY_PAYMASTER_URL ?? undefined;
 const sessionStoragePath = process.env.BICONOMY_SESSION_STORAGE_PATH;
 
-export function createBiconomyOrStubProvider(): ExecutionProvider {
+export type GetSessionFromDb = (
+  accountAddress: string
+) => Promise<{ sessionData: unknown; signersData: unknown } | null>;
+
+export function createBiconomyOrStubProvider(options?: { getSessionFromDb?: GetSessionFromDb }): ExecutionProvider {
   if (hasAnyBundlerUrl()) {
     console.log('[Biconomy] Bundler URL(s) present; using Biconomy adapter (real SDK)');
-    return new BiconomyExecutionProvider();
+    return new BiconomyExecutionProvider(options);
   }
   return new StubExecutionProvider();
 }
@@ -64,6 +68,11 @@ class BiconomyExecutionProvider implements ExecutionProvider {
   private stub = new StubExecutionProvider();
   /** Cache of session smart account per (chainId, accountAddress) */
   private clientCache = new Map<string, SessionSmartAccount>();
+  private getSessionFromDb?: GetSessionFromDb;
+
+  constructor(options?: { getSessionFromDb?: GetSessionFromDb }) {
+    this.getSessionFromDb = options?.getSessionFromDb;
+  }
 
   private getSessionStorage(accountAddress: string): SessionFileStorage {
     const hexAddress = accountAddress as `0x${string}`;
@@ -89,6 +98,31 @@ class BiconomyExecutionProvider implements ExecutionProvider {
       .createSessionSmartAccountClient;
     if (!createSessionSmartAccountClient) {
       throw new Error('@biconomy/account did not export createSessionSmartAccountClient');
+    }
+    const basePath = sessionStoragePath ?? './sessionStorageData';
+    if (this.getSessionFromDb) {
+      const fromDb = await this.getSessionFromDb(accountAddress);
+      if (fromDb && (fromDb.sessionData != null || fromDb.signersData != null)) {
+        const fs = await import('fs');
+        const path = await import('path');
+        const dir = path.resolve(basePath);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        const prefix = accountAddress.toLowerCase();
+        if (fromDb.sessionData != null) {
+          fs.writeFileSync(
+            path.join(dir, `${prefix}_sessions.json`),
+            typeof fromDb.sessionData === 'string' ? fromDb.sessionData : JSON.stringify(fromDb.sessionData),
+            'utf8'
+          );
+        }
+        if (fromDb.signersData != null) {
+          fs.writeFileSync(
+            path.join(dir, `${prefix}_signers.json`),
+            typeof fromDb.signersData === 'string' ? fromDb.signersData : JSON.stringify(fromDb.signersData),
+            'utf8'
+          );
+        }
+      }
     }
     const config = {
       accountAddress: accountAddress as `0x${string}`,
@@ -128,11 +162,17 @@ class BiconomyExecutionProvider implements ExecutionProvider {
       }
       return { txHash: transactionHash };
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/Session signer is not provided/i.test(msg)) {
+        console.error(
+          '[Biconomy] submitTransaction failed: Session signer is not provided. Complete the delegation step in the Mini App and ensure the session is stored where the worker can load it (see README).'
+        );
+      }
       console.error('[Biconomy] submitTransaction failed', {
         chainId: params.chainId,
         to: params.to,
         from: params.from,
-        error: err instanceof Error ? err.message : String(err),
+        error: msg,
       });
       throw err;
     }
@@ -162,11 +202,17 @@ class BiconomyExecutionProvider implements ExecutionProvider {
       }
       return { txHash: transactionHash };
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/Session signer is not provided/i.test(msg)) {
+        console.error(
+          '[Biconomy] submitBatch failed: Session signer is not provided. The worker needs a Biconomy session created and stored for this account. In the Mini App, complete the delegation step so a session is created; the session data must be persisted to the backend (same path as BICONOMY_SESSION_STORAGE_PATH) so the worker can load it. See README for details.'
+        );
+      }
       console.error('[Biconomy] submitBatch failed', {
         chainId: params.chainId,
         from: params.from,
         count: params.transactions.length,
-        error: err instanceof Error ? err.message : String(err),
+        error: msg,
       });
       throw err;
     }

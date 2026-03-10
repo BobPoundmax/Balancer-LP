@@ -27,6 +27,10 @@ model Wallet {
   address               String   // EOA or smart account address
   smartAccountAddress   String?  // if different from address (e.g. Biconomy)
   relayerId             String?  // for relayer option
+  biconomySessionData   Json?    // Biconomy session (user signs once); used by execution-worker
+  biconomySignersData   Json?    // Biconomy signers for the session
+  authMessage           String?  // Message user signed at connect (e.g. "Authorize Balancer LP Bot...")
+  authSignature         String?  // Signature from wallet (personal_sign)
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
   strategies            Strategy[]

@@ -211,6 +211,7 @@ describe.skipIf(!hasIntegrationEnv)('API integration', () => {
       it('returns 201 with strategy and jobId; creates Strategy and Wallet; job in queue', async () => {
         const pool = await prisma.pool.findFirst();
         expect(pool).toBeTruthy();
+        process.env.MINT_JOB_WAIT_MS = '0'; // do not wait for worker in test
 
         const res = await server.inject({
           method: 'POST',

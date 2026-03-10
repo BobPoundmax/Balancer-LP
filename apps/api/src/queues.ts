@@ -1,4 +1,4 @@
-import { Queue } from 'bullmq';
+import { Job, Queue, QueueEvents } from 'bullmq';
 
 const redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';
 const u = new URL(redisUrl);
@@ -63,14 +63,47 @@ export async function addMintFirstPositionJob(
   strategyId: string,
   amount0Desired?: string,
   amount1Desired?: string
-): Promise<string> {
+): Promise<Job> {
   const job = await lpQueue.add('mint_first_position', {
     type: 'mint_first_position',
     strategyId,
     amount0Desired: amount0Desired ?? undefined,
     amount1Desired: amount1Desired ?? undefined,
   });
-  return job.id ?? '';
+  return job;
+}
+
+/**
+ * Wait for a job to complete or fail. Resolves when completed, rejects on fail or timeout.
+ */
+export function waitForJobToFinish(jobId: string, timeoutMs: number): Promise<void> {
+  const queueEvents = new QueueEvents(LP_QUEUE_NAME, { connection });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`Job ${jobId} did not finish within ${timeoutMs}ms`));
+    }, timeoutMs);
+    const onCompleted = ({ jobId: id }: { jobId: string }) => {
+      if (id === jobId) {
+        cleanup();
+        resolve();
+      }
+    };
+    const onFailed = ({ jobId: id }: { jobId: string }) => {
+      if (id === jobId) {
+        cleanup();
+        reject(new Error(`Job ${jobId} failed`));
+      }
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      queueEvents.off('completed', onCompleted);
+      queueEvents.off('failed', onFailed);
+      void queueEvents.close();
+    };
+    queueEvents.on('completed', onCompleted);
+    queueEvents.on('failed', onFailed);
+  });
 }
 
 export async function addRebalanceJob(

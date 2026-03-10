@@ -24,7 +24,8 @@ vi.mock('@prisma/client', () => {
 
 vi.mock('./queues.js', () => {
   return {
-    addMintFirstPositionJob: vi.fn(async () => 'job-1'),
+    addMintFirstPositionJob: vi.fn(async () => ({ id: 'job-1' })),
+    waitForJobToFinish: vi.fn(async () => {}),
     addRebalanceJob: vi.fn(async () => 'job-2'),
     addStrategyCheckJob: vi.fn(async () => 'job-3'),
   };
@@ -63,7 +64,7 @@ describe('API /api/strategy/create', () => {
 
     expect(res.statusCode).toBe(400);
     const body = res.json() as { error: string };
-    expect(body.error).toBe('strategyType must be simple or avoid_il');
+    expect(body.error).toContain('strategyType must be one of');
   });
 });
 

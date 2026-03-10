@@ -7,6 +7,7 @@ import {
   addClaimFeesJob,
   addClosePositionJob,
   addStrategyCheckJob,
+  waitForJobToFinish,
 } from './queues.js';
 import { STRATEGY_TYPES } from '@balancer-lp/shared';
 import {
@@ -138,42 +139,146 @@ server.get<{ Querystring: { wallet: string } }>('/api/positions', async (req, re
       },
     },
   });
-  if (!wallet) return [];
-  return wallet.strategies.map((s) => {
-    const pos = s.positions[0];
-    const snap = s.snapshots[0];
-    const depositValue = pos?.depositValue != null ? Number(pos.depositValue) : null;
-    const positionValue = snap?.positionValue != null ? Number(snap.positionValue) : null;
-    const fees = snap?.fees != null ? Number(snap.fees) : null;
-    const strategyPnl =
-      depositValue != null && positionValue != null && fees != null
-        ? positionValue + fees - depositValue
-        : null;
-    const holdBenchmark = null;
-    const pureIl = null;
-    const netVsHold = null;
-    return {
-      id: s.id,
-      poolId: s.poolId,
-      pool: s.pool,
-      rangePercent: Number(s.rangePercent),
-      strategyType: s.strategyType,
-      avgAssetPrice: s.avgAssetPrice != null ? Number(s.avgAssetPrice) : null,
-      active: s.active,
-      latestPosition: pos ?? null,
-      createdAt: s.createdAt,
-      metrics: {
-        depositValue,
-        positionValue,
-        fees,
-        strategyPnl,
-        holdBenchmark,
-        pureIl,
-        netVsHold,
-      },
-    };
-  });
+  if (!wallet) return reply.send([]);
+  return reply.send(
+    wallet.strategies.map((s) => {
+      const pos = s.positions[0];
+      const snap = s.snapshots[0];
+      const depositValue = pos?.depositValue != null ? Number(pos.depositValue) : null;
+      const positionValue = snap?.positionValue != null ? Number(snap.positionValue) : null;
+      const fees = snap?.fees != null ? Number(snap.fees) : null;
+      const strategyPnl =
+        depositValue != null && positionValue != null && fees != null
+          ? positionValue + fees - depositValue
+          : null;
+      const holdBenchmark = null;
+      const pureIl = null;
+      const netVsHold = null;
+      return {
+        id: s.id,
+        poolId: s.poolId,
+        pool: s.pool,
+        rangePercent: Number(s.rangePercent),
+        strategyType: s.strategyType,
+        avgAssetPrice: s.avgAssetPrice != null ? Number(s.avgAssetPrice) : null,
+        active: s.active,
+        latestPosition: pos ?? null,
+        createdAt: s.createdAt,
+        metrics: {
+          depositValue,
+          positionValue,
+          fees,
+          strategyPnl,
+          holdBenchmark,
+          pureIl,
+          netVsHold,
+        },
+      };
+    })
+  );
 });
+
+/** GET /api/wallet/session?wallet=0x... — check if wallet has session/auth signature (for UI to show "Sign" or "Continue") */
+server.get<{ Querystring: { wallet: string } }>('/api/wallet/session', async (req, reply) => {
+  const walletAddress = req.query.wallet;
+  if (!walletAddress) return reply.status(400).send({ error: 'Query wallet is required' });
+  const wallet = await prisma.wallet.findFirst({
+    where: { address: { equals: walletAddress, mode: 'insensitive' } },
+    select: {
+      biconomySessionData: true,
+      biconomySignersData: true,
+      authMessage: true,
+      authSignature: true,
+    },
+  });
+  if (!wallet) {
+    return reply.send({ hasSession: false, hasAuthSignature: false });
+  }
+  const hasSession =
+    wallet.biconomySessionData != null || wallet.biconomySignersData != null;
+  const hasAuthSignature = !!(wallet.authMessage && wallet.authSignature);
+  return reply.send({ hasSession, hasAuthSignature });
+});
+
+/** POST /api/wallet/session — save auth signature and/or Biconomy session by wallet address (find or create wallet) */
+server.post<{
+  Body: {
+    walletAddress: string;
+    authMessage?: string;
+    authSignature?: string;
+    sessionData?: unknown;
+    signersData?: unknown;
+  };
+}>(
+  '/api/wallet/session',
+  { preHandler: [optionalTelegramInitDataHook] },
+  async (req, reply) => {
+    const { walletAddress, authMessage, authSignature, sessionData, signersData } = req.body;
+    if (!walletAddress) {
+      return reply.status(400).send({ error: 'walletAddress is required' });
+    }
+    let wallet = await prisma.wallet.findFirst({
+      where: { address: { equals: walletAddress, mode: 'insensitive' } },
+    });
+    if (!wallet) {
+      wallet = await prisma.wallet.create({ data: { address: walletAddress } });
+    }
+    if (req.telegramUser) {
+      const tid = String(req.telegramUser.id);
+      let user = await prisma.user.findUnique({ where: { telegramUserId: tid } });
+      if (!user) user = await prisma.user.create({ data: { telegramUserId: tid } });
+      if (wallet.userId !== user.id) {
+        await prisma.wallet.update({ where: { id: wallet.id }, data: { userId: user.id } });
+      }
+    }
+    const updateData: {
+      authMessage?: string;
+      authSignature?: string;
+      biconomySessionData?: unknown;
+      biconomySignersData?: unknown;
+    } = {};
+    if (authMessage != null) updateData.authMessage = authMessage;
+    if (authSignature != null) updateData.authSignature = authSignature;
+    if (sessionData != null) {
+      updateData.biconomySessionData = typeof sessionData === 'string' ? JSON.parse(sessionData) : sessionData;
+    }
+    if (signersData != null) {
+      updateData.biconomySignersData = typeof signersData === 'string' ? JSON.parse(signersData) : signersData;
+    }
+    if (Object.keys(updateData).length > 0) {
+      await prisma.wallet.update({ where: { id: wallet.id }, data: updateData });
+      if (sessionData != null || signersData != null) {
+        const basePath = process.env.BICONOMY_SESSION_STORAGE_PATH ?? './sessionStorageData';
+        const accountAddress = (wallet.smartAccountAddress ?? wallet.address).toLowerCase();
+        try {
+          const fs = await import('fs');
+          const path = await import('path');
+          const dir = path.resolve(basePath);
+          if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+          const prefix = accountAddress;
+          if (sessionData != null) {
+            fs.writeFileSync(
+              path.join(dir, `${prefix}_sessions.json`),
+              typeof sessionData === 'string' ? sessionData : JSON.stringify(sessionData),
+              'utf8'
+            );
+          }
+          if (signersData != null) {
+            fs.writeFileSync(
+              path.join(dir, `${prefix}_signers.json`),
+              typeof signersData === 'string' ? signersData : JSON.stringify(signersData),
+              'utf8'
+            );
+          }
+          server.log.info({ walletId: wallet.id }, 'Biconomy session written to session storage path');
+        } catch (err) {
+          server.log.error({ err, walletId: wallet.id }, 'Failed to write session to file');
+        }
+      }
+    }
+    return reply.send({ ok: true, message: 'Session data saved' });
+  }
+);
 
 server.post<{
   Body: {
@@ -235,7 +340,21 @@ server.post<{
     include: { pool: { include: { network: true } } },
   });
 
-  const jobId = await addMintFirstPositionJob(strategy.id, amount0Desired, amount1Desired);
+  const job = await addMintFirstPositionJob(strategy.id, amount0Desired, amount1Desired);
+  const jobId = job.id ?? '';
+
+  // Wait for execution worker to create the position so the response is sent with position already created
+  const MINT_JOB_WAIT_MS = Number(process.env.MINT_JOB_WAIT_MS) || 90_000;
+  let positionCreated = false;
+  if (jobId && MINT_JOB_WAIT_MS > 0) {
+    try {
+      await waitForJobToFinish(jobId, MINT_JOB_WAIT_MS);
+      positionCreated = true;
+    } catch (err) {
+      server.log.warn({ err, strategyId: strategy.id, jobId }, 'Mint job did not finish in time or failed; job remains in queue for worker retry');
+    }
+  }
+
   return reply.status(201).send({
     strategy: {
       id: strategy.id,
@@ -247,7 +366,10 @@ server.post<{
       createdAt: strategy.createdAt,
     },
     jobId,
-    message: 'Strategy created; mint first position job enqueued',
+    positionCreated,
+    message: positionCreated
+      ? 'Strategy created; position created'
+      : 'Strategy created; mint job enqueued (will retry in background)',
   });
   }
 );
@@ -347,12 +469,22 @@ server.post<{ Body: { strategyId: string } }>('/api/strategy/stop-tracking', asy
   return { ok: true, message: 'Tracking and rebalance disabled; position remains open' };
 });
 
-server.post<{ Params: { strategyId: string }; Body: { signedMessage?: string; delegationPayload?: string } }>(
+server.post<{
+  Params: { strategyId: string };
+  Body: {
+    signedMessage?: string;
+    delegationPayload?: string;
+    /** Biconomy session data: content for {account}_sessions.json (so the execution worker can load the session). */
+    sessionData?: unknown;
+    /** Biconomy signers data: content for {account}_signers.json. */
+    signersData?: unknown;
+  };
+}>(
   '/api/strategy/:strategyId/delegate',
   { preHandler: [optionalTelegramInitDataHook] },
   async (req, reply) => {
     const { strategyId } = req.params;
-    const { signedMessage, delegationPayload } = req.body;
+    const { signedMessage, delegationPayload, sessionData, signersData } = req.body;
     const strategy = await prisma.strategy.findUnique({
       where: { id: strategyId },
       include: { wallet: true },
@@ -366,8 +498,44 @@ server.post<{ Params: { strategyId: string }; Body: { signedMessage?: string; de
         await prisma.wallet.update({ where: { id: strategy.walletId }, data: { userId: user.id } });
       }
     }
-    // Store delegation for Biconomy/session (e.g. in Wallet or a Delegation table; MVP we only acknowledge)
-    // await prisma.wallet.update({ where: { id: strategy.walletId }, data: { ... } });
+
+    if (sessionData != null || signersData != null) {
+      try {
+        const updateData: { biconomySessionData?: unknown; biconomySignersData?: unknown } = {};
+        if (sessionData != null) updateData.biconomySessionData = typeof sessionData === 'string' ? JSON.parse(sessionData) : sessionData;
+        if (signersData != null) updateData.biconomySignersData = typeof signersData === 'string' ? JSON.parse(signersData) : signersData;
+        await prisma.wallet.update({
+          where: { id: strategy.walletId },
+          data: updateData,
+        });
+        const accountAddress = (strategy.wallet.smartAccountAddress ?? strategy.wallet.address).toLowerCase();
+        const basePath = process.env.BICONOMY_SESSION_STORAGE_PATH ?? './sessionStorageData';
+        const fs = await import('fs');
+        const path = await import('path');
+        const dir = path.resolve(basePath);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        const filePrefix = accountAddress;
+        if (sessionData != null) {
+          fs.writeFileSync(
+            path.join(dir, `${filePrefix}_sessions.json`),
+            typeof sessionData === 'string' ? sessionData : JSON.stringify(sessionData),
+            'utf8'
+          );
+        }
+        if (signersData != null) {
+          fs.writeFileSync(
+            path.join(dir, `${filePrefix}_signers.json`),
+            typeof signersData === 'string' ? signersData : JSON.stringify(signersData),
+            'utf8'
+          );
+        }
+        server.log.info({ strategyId, walletId: strategy.walletId }, 'Biconomy session saved to DB and session storage path');
+      } catch (err) {
+        server.log.error({ err, strategyId }, 'Failed to save Biconomy session');
+        return reply.status(500).send({ error: 'Failed to save session data for execution worker' });
+      }
+    }
+
     return { ok: true, message: 'Delegation recorded; strategy ready for automated rebalancing' };
   }
 );
