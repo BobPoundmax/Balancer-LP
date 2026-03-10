@@ -9,6 +9,7 @@
  * Optional: BICONOMY_PAYMASTER_URL, BICONOMY_SESSION_STORAGE_PATH.
  */
 
+import path from 'path';
 import { SessionFileStorage } from '@biconomy/session-file-storage';
 import type { ExecutionProvider, TransactionRequest } from './ExecutionProvider.js';
 import { StubExecutionProvider } from './ExecutionProvider.js';
@@ -37,7 +38,8 @@ const paymasterUrl =
 const sessionStoragePath = process.env.BICONOMY_SESSION_STORAGE_PATH;
 
 export type GetSessionFromDb = (
-  accountAddress: string
+  accountAddress: string,
+  chainId: number
 ) => Promise<{ sessionData: unknown; signersData: unknown } | null>;
 
 export function createBiconomyOrStubProvider(options?: { getSessionFromDb?: GetSessionFromDb }): ExecutionProvider {
@@ -74,12 +76,11 @@ class BiconomyExecutionProvider implements ExecutionProvider {
     this.getSessionFromDb = options?.getSessionFromDb;
   }
 
-  private getSessionStorage(accountAddress: string): SessionFileStorage {
+  private getSessionStorage(accountAddress: string, chainId: number): SessionFileStorage {
     const hexAddress = accountAddress as `0x${string}`;
-    if (sessionStoragePath) {
-      return new SessionFileStorage(hexAddress, sessionStoragePath);
-    }
-    return new SessionFileStorage(hexAddress);
+    const basePath = sessionStoragePath ?? './sessionStorageData';
+    const perChainPath = path.join(path.resolve(basePath), String(chainId));
+    return new SessionFileStorage(hexAddress, perChainPath);
   }
 
   private async getOrCreateClient(chainId: number, accountAddress: string): Promise<SessionSmartAccount> {
@@ -101,11 +102,10 @@ class BiconomyExecutionProvider implements ExecutionProvider {
     }
     const basePath = sessionStoragePath ?? './sessionStorageData';
     if (this.getSessionFromDb) {
-      const fromDb = await this.getSessionFromDb(accountAddress);
+      const fromDb = await this.getSessionFromDb(accountAddress, chainId);
       if (fromDb && (fromDb.sessionData != null || fromDb.signersData != null)) {
         const fs = await import('fs');
-        const path = await import('path');
-        const dir = path.resolve(basePath);
+        const dir = path.resolve(basePath, String(chainId));
         if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
         const prefix = accountAddress.toLowerCase();
         if (fromDb.sessionData != null) {
@@ -130,7 +130,7 @@ class BiconomyExecutionProvider implements ExecutionProvider {
       paymasterUrl,
       chainId,
     };
-    const sessionStorage = this.getSessionStorage(accountAddress);
+    const sessionStorage = this.getSessionStorage(accountAddress, chainId);
     client = (await createSessionSmartAccountClient(config, sessionStorage)) as SessionSmartAccount;
     this.clientCache.set(key, client);
     return client;

@@ -39,7 +39,10 @@ const connection = {
 
 const prisma = new PrismaClient();
 
-async function getSessionFromDb(accountAddress: string): Promise<{ sessionData: unknown; signersData: unknown } | null> {
+async function getSessionFromDb(
+  accountAddress: string,
+  chainId: number
+): Promise<{ sessionData: unknown; signersData: unknown } | null> {
   const addr = accountAddress.toLowerCase();
   const wallet = await prisma.wallet.findFirst({
     where: {
@@ -48,13 +51,25 @@ async function getSessionFromDb(accountAddress: string): Promise<{ sessionData: 
         { smartAccountAddress: { equals: addr, mode: 'insensitive' } },
       ],
     },
-    select: { biconomySessionData: true, biconomySignersData: true },
+    select: { id: true, biconomySessionData: true, biconomySignersData: true },
   });
-  if (!wallet || (wallet.biconomySessionData == null && wallet.biconomySignersData == null)) return null;
-  return {
-    sessionData: wallet.biconomySessionData ?? undefined,
-    signersData: wallet.biconomySignersData ?? undefined,
-  };
+  if (!wallet) return null;
+  const chainSession = await prisma.walletSession.findUnique({
+    where: { walletId_chainId: { walletId: wallet.id, chainId } },
+  });
+  if (chainSession && (chainSession.biconomySessionData != null || chainSession.biconomySignersData != null)) {
+    return {
+      sessionData: chainSession.biconomySessionData ?? undefined,
+      signersData: chainSession.biconomySignersData ?? undefined,
+    };
+  }
+  if (wallet.biconomySessionData != null || wallet.biconomySignersData != null) {
+    return {
+      sessionData: wallet.biconomySessionData ?? undefined,
+      signersData: wallet.biconomySignersData ?? undefined,
+    };
+  }
+  return null;
 }
 
 const executionProvider = createBiconomyOrStubProvider({ getSessionFromDb });

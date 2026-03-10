@@ -178,13 +178,18 @@ server.get<{ Querystring: { wallet: string } }>('/api/positions', async (req, re
   );
 });
 
-/** GET /api/wallet/session?wallet=0x... — check if wallet has session/auth signature (for UI to show "Sign" or "Continue") */
-server.get<{ Querystring: { wallet: string } }>('/api/wallet/session', async (req, reply) => {
+/** GET /api/wallet/session?wallet=0x...&chainId=42161 — check if wallet has session/auth for wallet (and optional chain) */
+server.get<{ Querystring: { wallet: string; chainId?: string } }>('/api/wallet/session', async (req, reply) => {
   const walletAddress = req.query.wallet;
+  const chainId = req.query.chainId != null ? parseInt(req.query.chainId, 10) : undefined;
   if (!walletAddress) return reply.status(400).send({ error: 'Query wallet is required' });
+  if (chainId != null && !Number.isInteger(chainId)) {
+    return reply.status(400).send({ error: 'chainId must be an integer' });
+  }
   const wallet = await prisma.wallet.findFirst({
     where: { address: { equals: walletAddress, mode: 'insensitive' } },
     select: {
+      id: true,
       biconomySessionData: true,
       biconomySignersData: true,
       authMessage: true,
@@ -194,16 +199,29 @@ server.get<{ Querystring: { wallet: string } }>('/api/wallet/session', async (re
   if (!wallet) {
     return reply.send({ hasSession: false, hasAuthSignature: false });
   }
+  if (chainId != null) {
+    const chainSession = await prisma.walletSession.findUnique({
+      where: { walletId_chainId: { walletId: wallet.id, chainId } },
+    });
+    if (chainSession) {
+      const hasSession =
+        chainSession.biconomySessionData != null || chainSession.biconomySignersData != null;
+      const hasAuthSignature = !!(chainSession.authMessage && chainSession.authSignature);
+      return reply.send({ hasSession, hasAuthSignature });
+    }
+    return reply.send({ hasSession: false, hasAuthSignature: false });
+  }
   const hasSession =
     wallet.biconomySessionData != null || wallet.biconomySignersData != null;
   const hasAuthSignature = !!(wallet.authMessage && wallet.authSignature);
   return reply.send({ hasSession, hasAuthSignature });
 });
 
-/** POST /api/wallet/session — save auth signature and/or Biconomy session by wallet address (find or create wallet) */
+/** POST /api/wallet/session — save auth signature and/or Biconomy session by wallet (optional chainId for per-chain) */
 server.post<{
   Body: {
     walletAddress: string;
+    chainId?: number;
     authMessage?: string;
     authSignature?: string;
     sessionData?: unknown;
@@ -213,7 +231,7 @@ server.post<{
   '/api/wallet/session',
   { preHandler: [optionalTelegramInitDataHook] },
   async (req, reply) => {
-    const { walletAddress, authMessage, authSignature, sessionData, signersData } = req.body;
+    const { walletAddress, chainId, authMessage, authSignature, sessionData, signersData } = req.body;
     if (!walletAddress) {
       return reply.status(400).send({ error: 'walletAddress is required' });
     }
@@ -231,6 +249,60 @@ server.post<{
         await prisma.wallet.update({ where: { id: wallet.id }, data: { userId: user.id } });
       }
     }
+    const basePath = process.env.BICONOMY_SESSION_STORAGE_PATH ?? './sessionStorageData';
+    const accountAddress = (wallet.smartAccountAddress ?? wallet.address).toLowerCase();
+
+    if (chainId != null && Number.isInteger(chainId)) {
+      const updatePayload: {
+        authMessage?: string;
+        authSignature?: string;
+        biconomySessionData?: unknown;
+        biconomySignersData?: unknown;
+      } = {};
+      if (authMessage != null) updatePayload.authMessage = authMessage;
+      if (authSignature != null) updatePayload.authSignature = authSignature;
+      if (sessionData != null) {
+        updatePayload.biconomySessionData = typeof sessionData === 'string' ? JSON.parse(sessionData) : sessionData;
+      }
+      if (signersData != null) {
+        updatePayload.biconomySignersData = typeof signersData === 'string' ? JSON.parse(signersData) : signersData;
+      }
+      if (Object.keys(updatePayload).length > 0) {
+        await prisma.walletSession.upsert({
+          where: { walletId_chainId: { walletId: wallet.id, chainId } },
+          create: { walletId: wallet.id, chainId, ...updatePayload },
+          update: updatePayload,
+        });
+        if (sessionData != null || signersData != null) {
+          try {
+            const fs = await import('fs');
+            const path = await import('path');
+            const dir = path.resolve(basePath, String(chainId));
+            if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+            const prefix = accountAddress;
+            if (sessionData != null) {
+              fs.writeFileSync(
+                path.join(dir, `${prefix}_sessions.json`),
+                typeof sessionData === 'string' ? sessionData : JSON.stringify(sessionData),
+                'utf8'
+              );
+            }
+            if (signersData != null) {
+              fs.writeFileSync(
+                path.join(dir, `${prefix}_signers.json`),
+                typeof signersData === 'string' ? signersData : JSON.stringify(signersData),
+                'utf8'
+              );
+            }
+            server.log.info({ walletId: wallet.id, chainId }, 'Biconomy session written to per-chain path');
+          } catch (err) {
+            server.log.error({ err, walletId: wallet.id, chainId }, 'Failed to write session to file');
+          }
+        }
+      }
+      return reply.send({ ok: true, message: 'Session data saved for chain' });
+    }
+
     const updateData: {
       authMessage?: string;
       authSignature?: string;
@@ -248,8 +320,6 @@ server.post<{
     if (Object.keys(updateData).length > 0) {
       await prisma.wallet.update({ where: { id: wallet.id }, data: updateData });
       if (sessionData != null || signersData != null) {
-        const basePath = process.env.BICONOMY_SESSION_STORAGE_PATH ?? './sessionStorageData';
-        const accountAddress = (wallet.smartAccountAddress ?? wallet.address).toLowerCase();
         try {
           const fs = await import('fs');
           const path = await import('path');

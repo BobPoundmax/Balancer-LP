@@ -34,6 +34,21 @@ model Wallet {
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
   strategies            Strategy[]
+  chainSessions         WalletSession[]  // Biconomy/auth session per chain
+}
+
+model WalletSession {
+  id                    String   @id @default(cuid())
+  walletId              String
+  wallet                Wallet   @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  chainId               Int
+  biconomySessionData   Json?
+  biconomySignersData   Json?
+  authMessage           String?
+  authSignature         String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  @@unique([walletId, chainId])
 }
 
 // --- Networks & Pools ---

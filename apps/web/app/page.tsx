@@ -244,16 +244,36 @@ export default function Home() {
     queryFn: () => getWalletSession(address!),
     enabled: !!address && step === 'connect',
   });
+  const chainSessionSteps = ['pair', 'fee', 'params', 'confirm'] as const;
+  const needChainSessionCheck = chainSessionSteps.includes(step) && !!selectedChainId && !!address;
+  const {
+    data: walletSessionChain,
+    refetch: refetchWalletSessionChain,
+    isLoading: walletSessionChainLoading,
+  } = useQuery({
+    queryKey: ['walletSession', address, selectedChainId],
+    queryFn: () => getWalletSession(address!, selectedChainId!),
+    enabled: needChainSessionCheck,
+  });
   const [signSkipped, setSignSkipped] = useState(false);
+  const [signSkippedChains, setSignSkippedChains] = useState<number[]>([]);
   const { signMessageAsync, isPending: isSignPending } = useSignMessage();
   const saveSessionMutation = useMutation({
     mutationFn: saveWalletSession,
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       refetchWalletSession();
+      if (variables.chainId != null) refetchWalletSessionChain();
     },
   });
   const hasAuthSignature = !!walletSession?.hasAuthSignature;
   const showSignSessionCard = isConnected && step === 'connect' && !signSkipped && !hasAuthSignature;
+  const hasChainSession =
+    !!walletSessionChain?.hasSession || !!walletSessionChain?.hasAuthSignature;
+  const showChainSignCard =
+    needChainSessionCheck &&
+    walletSessionChain != null &&
+    !hasChainSession &&
+    !signSkippedChains.includes(selectedChainId!);
 
   const paramsBalanceEnabled =
     (step === 'params' || step === 'confirm') &&
@@ -499,6 +519,75 @@ export default function Home() {
   }
 
   if (step === 'pair') {
+    const selectedNetworkName =
+      (networks as any[])?.find((n: any) => n.chainId === selectedChainId)?.name ?? `Chain ${selectedChainId}`;
+    if (needChainSessionCheck && walletSessionChainLoading) {
+      return (
+        <main className="app">
+          <h2>Select pair</h2>
+          <p className="textMuted">Checking session for {selectedNetworkName}…</p>
+          <div className="actionsRow" style={{ marginTop: 16 }}>
+            <button type="button" onClick={() => setStep('network')} className="btn btnGhost">
+              Back
+            </button>
+          </div>
+        </main>
+      );
+    }
+    if (showChainSignCard) {
+      return (
+        <main className="app">
+          <h2>Sign session for {selectedNetworkName}</h2>
+          <div className="card" style={{ marginTop: 24 }}>
+            <p className="textMuted" style={{ marginBottom: 16 }}>
+              Sign once to authorize the bot to execute rebalancing on this network. The signature is stored for this chain only.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btnPrimary"
+                disabled={isSignPending || saveSessionMutation.isPending}
+                onClick={async () => {
+                  if (!address || selectedChainId == null) return;
+                  const message = `I authorize Balancer LP Bot for chain ${selectedChainId}.\nTimestamp: ${Date.now()}`;
+                  try {
+                    const signature = await signMessageAsync({ message });
+                    await saveSessionMutation.mutateAsync({
+                      walletAddress: address,
+                      chainId: selectedChainId,
+                      authMessage: message,
+                      authSignature: signature,
+                    });
+                  } catch (err) {
+                    console.error(err);
+                    saveSessionMutation.reset();
+                  }
+                }}
+              >
+                {isSignPending || saveSessionMutation.isPending ? 'Signing…' : 'Sign session'}
+              </button>
+              <button
+                type="button"
+                className="btn btnSecondary"
+                onClick={() => setSignSkippedChains((prev) => [...prev, selectedChainId!])}
+              >
+                Skip for now
+              </button>
+            </div>
+            {saveSessionMutation.isError && (
+              <p className="textError" style={{ marginTop: 12 }}>
+                {(saveSessionMutation.error as Error).message}
+              </p>
+            )}
+          </div>
+          <div className="actionsRow" style={{ marginTop: 16 }}>
+            <button type="button" onClick={() => setStep('network')} className="btn btnGhost">
+              Back
+            </button>
+          </div>
+        </main>
+      );
+    }
     const networkPools = selectedChainId
       ? (pools as any[]).filter((p) => p.network?.chainId === selectedChainId)
       : [];

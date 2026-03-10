@@ -47,21 +47,22 @@ export async function getPositions(walletAddress: string) {
   return r.json();
 }
 
-/** GET /api/wallet/session — check if wallet has session or auth signature */
-export async function getWalletSession(walletAddress: string): Promise<{
-  hasSession: boolean;
-  hasAuthSignature: boolean;
-}> {
-  const r = await fetch(
-    `${API_BASE}/api/wallet/session?wallet=${encodeURIComponent(walletAddress)}`
-  );
+/** GET /api/wallet/session — check if wallet has session or auth signature (optional chainId for per-chain) */
+export async function getWalletSession(
+  walletAddress: string,
+  chainId?: number
+): Promise<{ hasSession: boolean; hasAuthSignature: boolean }> {
+  const params = new URLSearchParams({ wallet: walletAddress });
+  if (chainId != null) params.set('chainId', String(chainId));
+  const r = await fetch(`${API_BASE}/api/wallet/session?${params}`);
   if (!r.ok) throw new Error('Failed to fetch wallet session');
   return r.json();
 }
 
-/** POST /api/wallet/session — save auth signature and/or Biconomy session (by wallet address) */
+/** POST /api/wallet/session — save auth signature and/or Biconomy session (optional chainId for per-chain) */
 export async function saveWalletSession(payload: {
   walletAddress: string;
+  chainId?: number;
   authMessage?: string;
   authSignature?: string;
   sessionData?: unknown;
