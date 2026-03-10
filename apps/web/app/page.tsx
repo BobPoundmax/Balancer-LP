@@ -244,8 +244,6 @@ export default function Home() {
     queryFn: () => getWalletSession(address!),
     enabled: !!address && step === 'connect',
   });
-  const chainSessionSteps = ['pair', 'fee', 'params', 'confirm'] as const;
-  const needChainSessionCheck = chainSessionSteps.includes(step) && !!selectedChainId && !!address;
   const isChainSessionStep =
     step === 'pair' || step === 'fee' || step === 'params' || step === 'confirm';
   const needChainSessionCheck = isChainSessionStep && !!selectedChainId && !!address;
@@ -928,7 +926,7 @@ export default function Home() {
           <button
             type="button"
             className="btn btnPrimary"
-            onClick={() => delegateMutation.mutate()}
+            onClick={() => delegateMutation.mutate(undefined)}
             disabled={delegateMutation.isPending || !createdStrategyId}
           >
             {delegateMutation.isPending ? 'Saving…' : 'Approve automated rebalancing'}
