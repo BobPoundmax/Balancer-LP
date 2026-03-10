@@ -246,6 +246,9 @@ export default function Home() {
   });
   const chainSessionSteps = ['pair', 'fee', 'params', 'confirm'] as const;
   const needChainSessionCheck = chainSessionSteps.includes(step) && !!selectedChainId && !!address;
+  const isChainSessionStep =
+    step === 'pair' || step === 'fee' || step === 'params' || step === 'confirm';
+  const needChainSessionCheck = isChainSessionStep && !!selectedChainId && !!address;
   const {
     data: walletSessionChain,
     refetch: refetchWalletSessionChain,
