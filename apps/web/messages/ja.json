@@ -1,0 +1,118 @@
+{
+  "app": {
+    "title": "Balancer LP",
+    "subtitle": "集中流動性 — ミニアプリ"
+  },
+  "connect": {
+    "prompt": "ウォレットを接続して開始してください。"
+  },
+  "signSession": {
+    "title": "セッションに署名",
+    "description": "ボットがウォレットのリバランスを実行することを承認するため、1回署名してください。署名は安全に保存され、このアプリでのみ使用されます。",
+    "button": "セッションに署名",
+    "signing": "署名中…",
+    "forNetwork": "{name}のセッションに署名",
+    "chainDescription": "このネットワークでリバランスを実行することをボットに承認するため、1回署名してください。署名はこのチェーンのみに保存されます。"
+  },
+  "skipForNow": "今はスキップ",
+  "createPosition": "ポジションを作成",
+  "openPositions": "オープンポジション",
+  "noPositions": "まだポジションがありません。開始するには作成してください。",
+  "positionCard": {
+    "stopTrackingTitle": "トラッキングとリバランスを無効にする（ポジションは開いたまま）",
+    "stopTrackingAria": "トラッキングとリバランスを無効にする",
+    "trackingDisabled": "無効",
+    "trackingDisabledTitle": "トラッキング無効",
+    "rangeType": "レンジ: {range}% | タイプ: {type}",
+    "positionNotCreated": "オンチェーンポジションはまだ作成されていません。委任ステップを完了し、実行ワーカーがミントトランザクションを送信できるように、.envにこのネットワークのBiconomyバンドラーURLが設定されていることを確認してください。",
+    "positionTokenId": "ポジション tokenId:",
+    "depositValue": "デポジット価値:",
+    "positionValue": "ポジション価値:",
+    "fees": "手数料:",
+    "strategyPnl": "戦略PnL:",
+    "holdBenchmark": "ホールドベンチマーク:",
+    "pureIl": "純IL:",
+    "netVsHold": "ネット vs ホールド:",
+    "manualRebalance": "手動リバランス",
+    "rebalancing": "リバランス中…",
+    "claimFees": "手数料を請求",
+    "claiming": "請求中…",
+    "closePosition": "ポジションを閉じる",
+    "closing": "閉じています…",
+    "actionFailed": "アクション失敗"
+  },
+  "network": {
+    "select": "ネットワークを選択",
+    "checkingBackend": "バックエンドを確認中…",
+    "loadingNetworks": "ネットワークを読み込み中…",
+    "backendUnavailable": "バックエンドが利用できません。APIが稼働しているか確認してください。",
+    "apiUrl": "API URL:",
+    "failedToLoad": "ネットワークの読み込みに失敗しました。リクエストが失敗したかタイムアウトした可能性があります。",
+    "noNetworks": "まだネットワークが設定されていません。",
+    "chainId": "chainId:"
+  },
+  "pair": {
+    "select": "ペアを選択",
+    "checkingSession": "{name}のセッションを確認中…",
+    "loadingPairs": "ペアを読み込み中…",
+    "noPairs": "このネットワークにペアがありません。USDC/USDTプールを追加するにはseedを実行してください。"
+  },
+  "fee": {
+    "select": "手数料を選択",
+    "bps": "bps",
+    "notAvailable": "利用不可"
+  },
+  "params": {
+    "title": "戦略パラメータ",
+    "rangePercent": "レンジ %",
+    "strategy": "戦略",
+    "strategySimple": "シンプルリバランス",
+    "strategySwapMiddle": "中間レンジスワップ",
+    "strategyAvoidIl": "IL回避",
+    "avgAssetPriceOptional": "平均資産価格（任意）",
+    "optional": "任意",
+    "balance": "残高:",
+    "max": "最大",
+    "amountExceedsBalance": "金額が残高を超えています",
+    "amount": "数量"
+  },
+  "confirm": {
+    "title": "戦略を確認",
+    "pool": "プール:",
+    "range": "レンジ:",
+    "currentPrice": "現在価格:",
+    "deposit": "デポジット:",
+    "asset": "資産",
+    "stable": "ステーブル",
+    "creating": "作成中…",
+    "createStrategy": "戦略を作成"
+  },
+  "delegate": {
+    "title": "自動リバランスを承認",
+    "description": "価格がレンジを外れたときにボットがこの戦略をリバランスすることを許可します。ウォレットで1回セッションに署名すると、署名データは安全に保存され、自動リバランスにのみ使用されます。",
+    "signingSession": "セッションに署名中…",
+    "saving": "保存中…",
+    "approveButton": "自動リバランスを承認",
+    "skipViewPositions": "スキップ（ポジションを表示）"
+  },
+  "actions": {
+    "back": "戻る",
+    "next": "次へ",
+    "retry": "再試行",
+    "retrying": "再試行中…",
+    "disconnect": "切断"
+  },
+  "language": {
+    "label": "言語",
+    "en": "English",
+    "es": "Español",
+    "zh": "中文",
+    "hi": "हिन्दी",
+    "ar": "العربية",
+    "pt": "Português",
+    "bn": "বাংলা",
+    "ru": "Русский",
+    "ja": "日本語",
+    "fr": "Français"
+  }
+}

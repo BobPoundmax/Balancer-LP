@@ -1,0 +1,118 @@
+{
+  "app": {
+    "title": "Balancer LP",
+    "subtitle": "Liquidez concentrada — Mini App"
+  },
+  "connect": {
+    "prompt": "Conecte a carteira para começar."
+  },
+  "signSession": {
+    "title": "Assinar sessão",
+    "description": "Assine uma vez para autorizar o bot a executar rebalanceamento para sua carteira. A assinatura é armazenada com segurança e usada apenas neste app.",
+    "button": "Assinar sessão",
+    "signing": "Assinando…",
+    "forNetwork": "Assinar sessão para {name}",
+    "chainDescription": "Assine uma vez para autorizar o bot a executar rebalanceamento nesta rede. A assinatura é armazenada apenas para esta chain."
+  },
+  "skipForNow": "Pular por agora",
+  "createPosition": "Criar posição",
+  "openPositions": "Posições abertas",
+  "noPositions": "Nenhuma posição ainda. Crie uma para começar.",
+  "positionCard": {
+    "stopTrackingTitle": "Desativar rastreamento e rebalanceamento (a posição permanece aberta)",
+    "stopTrackingAria": "Desativar rastreamento e rebalanceamento",
+    "trackingDisabled": "Desativado",
+    "trackingDisabledTitle": "Rastreamento desativado",
+    "rangeType": "Faixa: {range}% | Tipo: {type}",
+    "positionNotCreated": "A posição on-chain ainda não foi criada. Complete a etapa de delegação e garanta que a URL do bundler Biconomy para esta rede esteja no .env para o worker executar a transação de mint.",
+    "positionTokenId": "TokenId da posição:",
+    "depositValue": "Valor do depósito:",
+    "positionValue": "Valor da posição:",
+    "fees": "Taxas:",
+    "strategyPnl": "PnL da estratégia:",
+    "holdBenchmark": "Benchmark de hold:",
+    "pureIl": "IL puro:",
+    "netVsHold": "Líquido vs hold:",
+    "manualRebalance": "Rebalanceamento manual",
+    "rebalancing": "Rebalanceando…",
+    "claimFees": "Reclamar taxas",
+    "claiming": "Reclamando…",
+    "closePosition": "Fechar posição",
+    "closing": "Fechando…",
+    "actionFailed": "Ação falhou"
+  },
+  "network": {
+    "select": "Selecionar rede",
+    "checkingBackend": "Verificando backend…",
+    "loadingNetworks": "Carregando redes…",
+    "backendUnavailable": "Backend indisponível. Verifique se a API está em execução.",
+    "apiUrl": "URL da API:",
+    "failedToLoad": "Falha ao carregar redes. A requisição pode ter falhado ou expirado.",
+    "noNetworks": "Nenhuma rede configurada ainda.",
+    "chainId": "chainId:"
+  },
+  "pair": {
+    "select": "Selecionar par",
+    "checkingSession": "Verificando sessão para {name}…",
+    "loadingPairs": "Carregando pares…",
+    "noPairs": "Nenhum par para esta rede. Execute seed para adicionar pools USDC/USDT."
+  },
+  "fee": {
+    "select": "Selecionar taxa",
+    "bps": "bps",
+    "notAvailable": "não disponível"
+  },
+  "params": {
+    "title": "Parâmetros da estratégia",
+    "rangePercent": "Faixa %",
+    "strategy": "Estratégia",
+    "strategySimple": "Rebalanceamento simples",
+    "strategySwapMiddle": "Swap faixa média",
+    "strategyAvoidIl": "Evitar IL",
+    "avgAssetPriceOptional": "Preço médio do ativo (opcional)",
+    "optional": "opcional",
+    "balance": "Saldo:",
+    "max": "Máx",
+    "amountExceedsBalance": "Valor excede o saldo",
+    "amount": "valor"
+  },
+  "confirm": {
+    "title": "Confirmar estratégia",
+    "pool": "Pool:",
+    "range": "Faixa:",
+    "currentPrice": "Preço atual:",
+    "deposit": "Depósito:",
+    "asset": "ativo",
+    "stable": "estável",
+    "creating": "Criando…",
+    "createStrategy": "Criar estratégia"
+  },
+  "delegate": {
+    "title": "Aprovar rebalanceamento automatizado",
+    "description": "Permita que o bot rebalanceie esta estratégia quando o preço sair da faixa. Você assina uma sessão uma vez na sua carteira; os dados são armazenados com segurança e usados apenas para rebalanceamento automatizado.",
+    "signingSession": "Assinando sessão…",
+    "saving": "Salvando…",
+    "approveButton": "Aprovar rebalanceamento automatizado",
+    "skipViewPositions": "Pular (ver posições)"
+  },
+  "actions": {
+    "back": "Voltar",
+    "next": "Próximo",
+    "retry": "Tentar novamente",
+    "retrying": "Tentando novamente…",
+    "disconnect": "Desconectar"
+  },
+  "language": {
+    "label": "Idioma",
+    "en": "English",
+    "es": "Español",
+    "zh": "中文",
+    "hi": "हिन्दी",
+    "ar": "العربية",
+    "pt": "Português",
+    "bn": "বাংলা",
+    "ru": "Русский",
+    "ja": "日本語",
+    "fr": "Français"
+  }
+}

@@ -1,0 +1,118 @@
+{
+  "app": {
+    "title": "Balancer LP",
+    "subtitle": "السيولة المركزة — تطبيق مصغر"
+  },
+  "connect": {
+    "prompt": "قم بتوصيل المحفظة للبدء."
+  },
+  "signSession": {
+    "title": "توقيع الجلسة",
+    "description": "وقّع مرة واحدة لتفويض البوت لتنفيذ إعادة التوازن لمحفظتك. يتم تخزين التوقيع بشكل آمن ويُستخدم فقط لهذا التطبيق.",
+    "button": "توقيع الجلسة",
+    "signing": "جاري التوقيع…",
+    "forNetwork": "توقيع الجلسة لـ {name}",
+    "chainDescription": "وقّع مرة واحدة لتفويض البوت لتنفيذ إعادة التوازن على هذه الشبكة. يتم تخزين التوقيع لهذه السلسلة فقط."
+  },
+  "skipForNow": "تخطي الآن",
+  "createPosition": "إنشاء مركز",
+  "openPositions": "المراكز المفتوحة",
+  "noPositions": "لا توجد مراكز بعد. أنشئ واحداً للبدء.",
+  "positionCard": {
+    "stopTrackingTitle": "تعطيل التتبع وإعادة التوازن (المركز يبقى مفتوحاً)",
+    "stopTrackingAria": "تعطيل التتبع وإعادة التوازن",
+    "trackingDisabled": "معطل",
+    "trackingDisabledTitle": "التتبع معطل",
+    "rangeType": "النطاق: {range}% | النوع: {type}",
+    "positionNotCreated": "لم يُنشأ المركز على السلسلة بعد. أكمل خطوة التفويض وتأكد من تعيين عنوان Biconomy bundler لهذه الشبكة في .env ليتمكن عامل التنفيذ من إرسال معاملة السك.",
+    "positionTokenId": "معرف رمز المركز:",
+    "depositValue": "قيمة الإيداع:",
+    "positionValue": "قيمة المركز:",
+    "fees": "الرسوم:",
+    "strategyPnl": "أرباح/خسائر الاستراتيجية:",
+    "holdBenchmark": "معيار الاحتفاظ:",
+    "pureIl": "خسارة عدم الثبات البحتة:",
+    "netVsHold": "صافي مقابل الاحتفاظ:",
+    "manualRebalance": "إعادة توازن يدوية",
+    "rebalancing": "جاري إعادة التوازن…",
+    "claimFees": "المطالبة بالرسوم",
+    "claiming": "جاري المطالبة…",
+    "closePosition": "إغلاق المركز",
+    "closing": "جاري الإغلاق…",
+    "actionFailed": "فشل الإجراء"
+  },
+  "network": {
+    "select": "اختر الشبكة",
+    "checkingBackend": "جاري التحقق من الخادم…",
+    "loadingNetworks": "جاري تحميل الشبكات…",
+    "backendUnavailable": "الخادم غير متاح. تحقق من أن واجهة API تعمل.",
+    "apiUrl": "رابط API:",
+    "failedToLoad": "فشل تحميل الشبكات. قد يكون الطلب فشل أو انتهت مهلته.",
+    "noNetworks": "لم تُعد أي شبكات بعد.",
+    "chainId": "معرف السلسلة:"
+  },
+  "pair": {
+    "select": "اختر الزوج",
+    "checkingSession": "جاري التحقق من الجلسة لـ {name}…",
+    "loadingPairs": "جاري تحميل الأزواج…",
+    "noPairs": "لا توجد أزواج لهذه الشبكة. شغّل seed لإضافة مجمعات USDC/USDT."
+  },
+  "fee": {
+    "select": "اختر الرسوم",
+    "bps": "bps",
+    "notAvailable": "غير متاح"
+  },
+  "params": {
+    "title": "معلمات الاستراتيجية",
+    "rangePercent": "النطاق %",
+    "strategy": "الاستراتيجية",
+    "strategySimple": "إعادة توازن بسيطة",
+    "strategySwapMiddle": "مبادلة النطاق الأوسط",
+    "strategyAvoidIl": "تجنب خسارة عدم الثبات",
+    "avgAssetPriceOptional": "متوسط سعر الأصل (اختياري)",
+    "optional": "اختياري",
+    "balance": "الرصيد:",
+    "max": "الحد الأقصى",
+    "amountExceedsBalance": "المبلغ يتجاوز الرصيد",
+    "amount": "المبلغ"
+  },
+  "confirm": {
+    "title": "تأكيد الاستراتيجية",
+    "pool": "المجمع:",
+    "range": "النطاق:",
+    "currentPrice": "السعر الحالي:",
+    "deposit": "الإيداع:",
+    "asset": "أصل",
+    "stable": "مستقر",
+    "creating": "جاري الإنشاء…",
+    "createStrategy": "إنشاء الاستراتيجية"
+  },
+  "delegate": {
+    "title": "الموافقة على إعادة التوازن التلقائية",
+    "description": "اسمح للبوت بإعادة توازن هذه الاستراتيجية عندما يخرج السعر عن النطاق. توقّع الجلسة مرة واحدة في محفظتك؛ تُخزّن البيانات الموقعة بشكل آمن وتُستخدم فقط لإعادة التوازن التلقائية.",
+    "signingSession": "جاري توقيع الجلسة…",
+    "saving": "جاري الحفظ…",
+    "approveButton": "الموافقة على إعادة التوازن التلقائية",
+    "skipViewPositions": "تخطي (عرض المراكز)"
+  },
+  "actions": {
+    "back": "رجوع",
+    "next": "التالي",
+    "retry": "إعادة المحاولة",
+    "retrying": "جاري إعادة المحاولة…",
+    "disconnect": "قطع الاتصال"
+  },
+  "language": {
+    "label": "اللغة",
+    "en": "English",
+    "es": "Español",
+    "zh": "中文",
+    "hi": "हिन्दी",
+    "ar": "العربية",
+    "pt": "Português",
+    "bn": "বাংলা",
+    "ru": "Русский",
+    "ja": "日本語",
+    "fr": "Français"
+  }
+}

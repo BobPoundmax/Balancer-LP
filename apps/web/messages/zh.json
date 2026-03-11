@@ -1,0 +1,118 @@
+{
+  "app": {
+    "title": "Balancer LP",
+    "subtitle": "集中流动性 — 迷你应用"
+  },
+  "connect": {
+    "prompt": "连接钱包以开始。"
+  },
+  "signSession": {
+    "title": "签署会话",
+    "description": "签署一次以授权机器人为您的钱包执行再平衡。签名安全存储，仅用于本应用。",
+    "button": "签署会话",
+    "signing": "签署中…",
+    "forNetwork": "为 {name} 签署会话",
+    "chainDescription": "签署一次以授权机器人在此网络上执行再平衡。签名仅存储于此链。"
+  },
+  "skipForNow": "暂时跳过",
+  "createPosition": "创建头寸",
+  "openPositions": "未平仓头寸",
+  "noPositions": "暂无头寸。创建一个以开始。",
+  "positionCard": {
+    "stopTrackingTitle": "禁用跟踪和再平衡（头寸保持开放）",
+    "stopTrackingAria": "禁用跟踪和再平衡",
+    "trackingDisabled": "已禁用",
+    "trackingDisabledTitle": "跟踪已禁用",
+    "rangeType": "范围: {range}% | 类型: {type}",
+    "positionNotCreated": "链上头寸尚未创建。完成委托步骤并确保在 .env 中设置此网络的 Biconomy bundler URL，以便执行 worker 提交铸造交易。",
+    "positionTokenId": "头寸 tokenId:",
+    "depositValue": "存入价值:",
+    "positionValue": "头寸价值:",
+    "fees": "手续费:",
+    "strategyPnl": "策略盈亏:",
+    "holdBenchmark": "持有基准:",
+    "pureIl": "纯无常损失:",
+    "netVsHold": "净 vs 持有:",
+    "manualRebalance": "手动再平衡",
+    "rebalancing": "再平衡中…",
+    "claimFees": "领取手续费",
+    "claiming": "领取中…",
+    "closePosition": "平仓",
+    "closing": "平仓中…",
+    "actionFailed": "操作失败"
+  },
+  "network": {
+    "select": "选择网络",
+    "checkingBackend": "检查后端…",
+    "loadingNetworks": "加载网络中…",
+    "backendUnavailable": "后端不可用。请检查 API 是否在运行。",
+    "apiUrl": "API 地址:",
+    "failedToLoad": "加载网络失败。请求可能失败或超时。",
+    "noNetworks": "尚未配置网络。",
+    "chainId": "链 ID:"
+  },
+  "pair": {
+    "select": "选择交易对",
+    "checkingSession": "正在检查 {name} 的会话…",
+    "loadingPairs": "加载交易对…",
+    "noPairs": "此网络无交易对。运行 seed 添加 USDC/USDT 池。"
+  },
+  "fee": {
+    "select": "选择费率",
+    "bps": "bps",
+    "notAvailable": "不可用"
+  },
+  "params": {
+    "title": "策略参数",
+    "rangePercent": "范围 %",
+    "strategy": "策略",
+    "strategySimple": "简单再平衡",
+    "strategySwapMiddle": "中间范围互换",
+    "strategyAvoidIl": "避免无常损失",
+    "avgAssetPriceOptional": "平均资产价格（可选）",
+    "optional": "可选",
+    "balance": "余额:",
+    "max": "最大",
+    "amountExceedsBalance": "金额超过余额",
+    "amount": "数量"
+  },
+  "confirm": {
+    "title": "确认策略",
+    "pool": "池:",
+    "range": "范围:",
+    "currentPrice": "当前价格:",
+    "deposit": "存入:",
+    "asset": "资产",
+    "stable": "稳定币",
+    "creating": "创建中…",
+    "createStrategy": "创建策略"
+  },
+  "delegate": {
+    "title": "批准自动再平衡",
+    "description": "允许机器人在价格离开范围时再平衡此策略。您在钱包中签署一次会话；签名数据安全存储（在数据库中），仅用于自动再平衡。",
+    "signingSession": "签署会话…",
+    "saving": "保存中…",
+    "approveButton": "批准自动再平衡",
+    "skipViewPositions": "跳过（查看头寸）"
+  },
+  "actions": {
+    "back": "返回",
+    "next": "下一步",
+    "retry": "重试",
+    "retrying": "重试中…",
+    "disconnect": "断开连接"
+  },
+  "language": {
+    "label": "语言",
+    "en": "English",
+    "es": "Español",
+    "zh": "中文",
+    "hi": "हिन्दी",
+    "ar": "العربية",
+    "pt": "Português",
+    "bn": "বাংলা",
+    "ru": "Русский",
+    "ja": "日本語",
+    "fr": "Français"
+  }
+}

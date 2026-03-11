@@ -60,6 +60,39 @@ server.get('/', async () => ({
 
 server.get('/health', async () => ({ ok: true }));
 
+/** GET /api/config — public config for Mini App (e.g. Biconomy bundler URL per chain). */
+const CHAIN_BUNDLER_ENV: Record<number, string> = {
+  42161: 'ARBITRUM_BUNDLER_URL',
+  8453: 'BASE_BUNDLER_URL',
+  10: 'OPTIMISM_BUNDLER_URL',
+  137: 'POLYGON_BUNDLER_URL',
+};
+server.get<{ Querystring: { chainId?: string } }>('/api/config', async (req, reply) => {
+  const chainIdParam = req.query.chainId;
+  const bundlerUrlByChainId: Record<string, string> = {};
+  if (chainIdParam != null) {
+    const chainId = parseInt(chainIdParam, 10);
+    if (!Number.isInteger(chainId)) return reply.status(400).send({ error: 'chainId must be an integer' });
+    const envKey = CHAIN_BUNDLER_ENV[chainId];
+    const url = envKey ? process.env[envKey] : undefined;
+    const fallback = process.env.BUNDLER_URL ?? process.env.BICONOMY_BUNDLER_URL;
+    const resolved = url ?? fallback;
+    if (resolved) bundlerUrlByChainId[String(chainId)] = resolved;
+  } else {
+    for (const [cid, envKey] of Object.entries(CHAIN_BUNDLER_ENV)) {
+      const url = process.env[envKey];
+      if (url) bundlerUrlByChainId[cid] = url;
+    }
+    const fallback = process.env.BUNDLER_URL ?? process.env.BICONOMY_BUNDLER_URL;
+    if (fallback) {
+      for (const cid of Object.keys(CHAIN_BUNDLER_ENV)) {
+        if (!bundlerUrlByChainId[cid]) bundlerUrlByChainId[cid] = fallback;
+      }
+    }
+  }
+  return reply.send({ bundlerUrlByChainId });
+});
+
 server.get('/api/networks', async () => {
   const networks = await prisma.network.findMany({
     orderBy: { chainId: 'asc' },
@@ -140,6 +173,26 @@ server.get<{ Querystring: { wallet: string } }>('/api/positions', async (req, re
     },
   });
   if (!wallet) return reply.send([]);
+
+  const poolKeys = wallet.strategies.map((s) => ({
+    chainId: s.pool.network.chainId,
+    poolAddress: s.pool.poolAddress,
+  }));
+  const uniqueKeys = Array.from(
+    new Map(poolKeys.map((k) => [`${k.chainId}:${k.poolAddress}`, k])).values()
+  );
+  const prices =
+    uniqueKeys.length > 0
+      ? await prisma.poolPrice.findMany({
+          where: {
+            OR: uniqueKeys.map((k) => ({
+              chainId_poolAddress: { chainId: k.chainId, poolAddress: k.poolAddress },
+            })),
+          },
+        })
+      : [];
+  const priceByKey = new Map(prices.map((p) => [`${p.chainId}:${p.poolAddress}`, p.price]));
+
   return reply.send(
     wallet.strategies.map((s) => {
       const pos = s.positions[0];
@@ -151,9 +204,29 @@ server.get<{ Querystring: { wallet: string } }>('/api/positions', async (req, re
         depositValue != null && positionValue != null && fees != null
           ? positionValue + fees - depositValue
           : null;
-      const holdBenchmark = null;
-      const pureIl = null;
-      const netVsHold = null;
+
+      let holdBenchmark: number | null = null;
+      let pureIl: number | null = null;
+      let netVsHold: number | null = null;
+
+      const price = priceByKey.get(`${s.pool.network.chainId}:${s.pool.poolAddress}`);
+      const currentPrice = price != null ? Number(price) : null;
+      const amount0 = pos?.amount0 != null ? Number(pos.amount0) : null;
+      const amount1 = pos?.amount1 != null ? Number(pos.amount1) : null;
+
+      if (currentPrice != null && amount0 != null && amount1 != null) {
+        holdBenchmark = amount0 * currentPrice + amount1;
+      } else if (depositValue != null && currentPrice == null) {
+        holdBenchmark = depositValue;
+      }
+
+      if (holdBenchmark != null && positionValue != null) {
+        pureIl = holdBenchmark - positionValue;
+      }
+      if (holdBenchmark != null && positionValue != null && fees != null) {
+        netVsHold = positionValue + fees - holdBenchmark;
+      }
+
       return {
         id: s.id,
         poolId: s.poolId,
@@ -548,13 +621,15 @@ server.post<{
     sessionData?: unknown;
     /** Biconomy signers data: content for {account}_signers.json. */
     signersData?: unknown;
+    /** Smart account address (from Biconomy); worker uses this as "from" for userOps. */
+    smartAccountAddress?: string;
   };
 }>(
   '/api/strategy/:strategyId/delegate',
   { preHandler: [optionalTelegramInitDataHook] },
   async (req, reply) => {
     const { strategyId } = req.params;
-    const { signedMessage, delegationPayload, sessionData, signersData } = req.body;
+    const { signedMessage, delegationPayload, sessionData, signersData, smartAccountAddress } = req.body;
     const strategy = await prisma.strategy.findUnique({
       where: { id: strategyId },
       include: { wallet: true },
@@ -569,16 +644,21 @@ server.post<{
       }
     }
 
-    if (sessionData != null || signersData != null) {
+    if (sessionData != null || signersData != null || smartAccountAddress != null) {
       try {
-        const updateData: { biconomySessionData?: unknown; biconomySignersData?: unknown } = {};
+        const updateData: {
+          biconomySessionData?: unknown;
+          biconomySignersData?: unknown;
+          smartAccountAddress?: string;
+        } = {};
         if (sessionData != null) updateData.biconomySessionData = typeof sessionData === 'string' ? JSON.parse(sessionData) : sessionData;
         if (signersData != null) updateData.biconomySignersData = typeof signersData === 'string' ? JSON.parse(signersData) : signersData;
+        if (smartAccountAddress != null) updateData.smartAccountAddress = smartAccountAddress;
         await prisma.wallet.update({
           where: { id: strategy.walletId },
           data: updateData,
         });
-        const accountAddress = (strategy.wallet.smartAccountAddress ?? strategy.wallet.address).toLowerCase();
+        const accountAddress = (updateData.smartAccountAddress ?? strategy.wallet.smartAccountAddress ?? strategy.wallet.address).toLowerCase();
         const basePath = process.env.BICONOMY_SESSION_STORAGE_PATH ?? './sessionStorageData';
         const fs = await import('fs');
         const path = await import('path');

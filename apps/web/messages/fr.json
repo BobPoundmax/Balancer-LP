@@ -1,0 +1,118 @@
+{
+  "app": {
+    "title": "Balancer LP",
+    "subtitle": "Liquidité concentrée — Mini App"
+  },
+  "connect": {
+    "prompt": "Connectez le portefeuille pour commencer."
+  },
+  "signSession": {
+    "title": "Signer la session",
+    "description": "Signez une fois pour autoriser le bot à exécuter le rééquilibrage pour votre portefeuille. La signature est stockée de manière sécurisée et utilisée uniquement pour cette application.",
+    "button": "Signer la session",
+    "signing": "Signature en cours…",
+    "forNetwork": "Signer la session pour {name}",
+    "chainDescription": "Signez une fois pour autoriser le bot à exécuter le rééquilibrage sur ce réseau. La signature est stockée pour cette chaîne uniquement."
+  },
+  "skipForNow": "Passer pour l'instant",
+  "createPosition": "Créer une position",
+  "openPositions": "Positions ouvertes",
+  "noPositions": "Aucune position pour l'instant. Créez-en une pour commencer.",
+  "positionCard": {
+    "stopTrackingTitle": "Désactiver le suivi et le rééquilibrage (la position reste ouverte)",
+    "stopTrackingAria": "Désactiver le suivi et le rééquilibrage",
+    "trackingDisabled": "Désactivé",
+    "trackingDisabledTitle": "Suivi désactivé",
+    "rangeType": "Plage : {range} % | Type : {type}",
+    "positionNotCreated": "La position on-chain n'a pas encore été créée. Complétez l'étape de délégation et assurez-vous que l'URL du bundler Biconomy pour ce réseau est définie dans .env pour que le worker puisse soumettre la transaction de mint.",
+    "positionTokenId": "TokenId de position :",
+    "depositValue": "Valeur du dépôt :",
+    "positionValue": "Valeur de la position :",
+    "fees": "Frais :",
+    "strategyPnl": "PnL stratégie :",
+    "holdBenchmark": "Benchmark hold :",
+    "pureIl": "IL pur :",
+    "netVsHold": "Net vs hold :",
+    "manualRebalance": "Rééquilibrage manuel",
+    "rebalancing": "Rééquilibrage en cours…",
+    "claimFees": "Réclamer les frais",
+    "claiming": "Réclamation en cours…",
+    "closePosition": "Fermer la position",
+    "closing": "Fermeture en cours…",
+    "actionFailed": "Échec de l'action"
+  },
+  "network": {
+    "select": "Sélectionner le réseau",
+    "checkingBackend": "Vérification du backend…",
+    "loadingNetworks": "Chargement des réseaux…",
+    "backendUnavailable": "Backend indisponible. Vérifiez que l'API est en cours d'exécution.",
+    "apiUrl": "URL de l'API :",
+    "failedToLoad": "Échec du chargement des réseaux. La requête a peut-être échoué ou expiré.",
+    "noNetworks": "Aucun réseau configuré pour l'instant.",
+    "chainId": "chainId :"
+  },
+  "pair": {
+    "select": "Sélectionner la paire",
+    "checkingSession": "Vérification de la session pour {name}…",
+    "loadingPairs": "Chargement des paires…",
+    "noPairs": "Aucune paire pour ce réseau. Exécutez seed pour ajouter les pools USDC/USDT."
+  },
+  "fee": {
+    "select": "Sélectionner les frais",
+    "bps": "bps",
+    "notAvailable": "non disponible"
+  },
+  "params": {
+    "title": "Paramètres de la stratégie",
+    "rangePercent": "Plage %",
+    "strategy": "Stratégie",
+    "strategySimple": "Rééquilibrage simple",
+    "strategySwapMiddle": "Swap plage médiane",
+    "strategyAvoidIl": "Éviter l'IL",
+    "avgAssetPriceOptional": "Prix moyen de l'actif (optionnel)",
+    "optional": "optionnel",
+    "balance": "Solde :",
+    "max": "Max",
+    "amountExceedsBalance": "Le montant dépasse le solde",
+    "amount": "montant"
+  },
+  "confirm": {
+    "title": "Confirmer la stratégie",
+    "pool": "Pool :",
+    "range": "Plage :",
+    "currentPrice": "Prix actuel :",
+    "deposit": "Dépôt :",
+    "asset": "actif",
+    "stable": "stable",
+    "creating": "Création en cours…",
+    "createStrategy": "Créer la stratégie"
+  },
+  "delegate": {
+    "title": "Approuver le rééquilibrage automatisé",
+    "description": "Autorisez le bot à rééquilibrer cette stratégie lorsque le prix sort de la plage. Vous signez une session une fois dans votre portefeuille ; les données signées sont stockées de manière sécurisée et utilisées uniquement pour le rééquilibrage automatisé.",
+    "signingSession": "Signature de la session…",
+    "saving": "Enregistrement…",
+    "approveButton": "Approuver le rééquilibrage automatisé",
+    "skipViewPositions": "Passer (voir les positions)"
+  },
+  "actions": {
+    "back": "Retour",
+    "next": "Suivant",
+    "retry": "Réessayer",
+    "retrying": "Nouvelle tentative…",
+    "disconnect": "Déconnecter"
+  },
+  "language": {
+    "label": "Langue",
+    "en": "English",
+    "es": "Español",
+    "zh": "中文",
+    "hi": "हिन्दी",
+    "ar": "العربية",
+    "pt": "Português",
+    "bn": "বাংলা",
+    "ru": "Русский",
+    "ja": "日本語",
+    "fr": "Français"
+  }
+}

@@ -1,0 +1,118 @@
+{
+  "app": {
+    "title": "Balancer LP",
+    "subtitle": "Concentrated liquidity — Mini App"
+  },
+  "connect": {
+    "prompt": "Connect wallet to get started."
+  },
+  "signSession": {
+    "title": "Sign session",
+    "description": "Sign once to authorize the bot to execute rebalancing for your wallet. The signature is stored securely and used only for this app.",
+    "button": "Sign session",
+    "signing": "Signing…",
+    "forNetwork": "Sign session for {name}",
+    "chainDescription": "Sign once to authorize the bot to execute rebalancing on this network. The signature is stored for this chain only."
+  },
+  "skipForNow": "Skip for now",
+  "createPosition": "Create Position",
+  "openPositions": "Open Positions",
+  "noPositions": "No positions yet. Create one to get started.",
+  "positionCard": {
+    "stopTrackingTitle": "Disable tracking and rebalance (position remains open)",
+    "stopTrackingAria": "Disable tracking and rebalance",
+    "trackingDisabled": "Disabled",
+    "trackingDisabledTitle": "Tracking disabled",
+    "rangeType": "Range: {range}% | Type: {type}",
+    "positionNotCreated": "On-chain position not created yet. Complete the delegation step and ensure Biconomy bundler URL for this network is set in .env so the execution worker can submit the mint transaction.",
+    "positionTokenId": "Position tokenId:",
+    "depositValue": "Deposit value:",
+    "positionValue": "Position value:",
+    "fees": "Fees:",
+    "strategyPnl": "Strategy PnL:",
+    "holdBenchmark": "Hold benchmark:",
+    "pureIl": "Pure IL:",
+    "netVsHold": "Net vs hold:",
+    "manualRebalance": "Manual Rebalance",
+    "rebalancing": "Rebalancing…",
+    "claimFees": "Claim Fees",
+    "claiming": "Claiming…",
+    "closePosition": "Close Position",
+    "closing": "Closing…",
+    "actionFailed": "Action failed"
+  },
+  "network": {
+    "select": "Select network",
+    "checkingBackend": "Checking backend…",
+    "loadingNetworks": "Loading networks…",
+    "backendUnavailable": "Backend unavailable. Check that the API is running and reachable.",
+    "apiUrl": "API URL:",
+    "failedToLoad": "Failed to load networks. The request may have failed or timed out.",
+    "noNetworks": "No networks configured yet.",
+    "chainId": "chainId:"
+  },
+  "pair": {
+    "select": "Select pair",
+    "checkingSession": "Checking session for {name}…",
+    "loadingPairs": "Loading pairs…",
+    "noPairs": "No pairs for this network. Run seed to add USDC/USDT pools."
+  },
+  "fee": {
+    "select": "Select fee",
+    "bps": "bps",
+    "notAvailable": "not available"
+  },
+  "params": {
+    "title": "Strategy parameters",
+    "rangePercent": "Range %",
+    "strategy": "Strategy",
+    "strategySimple": "Simple rebalance",
+    "strategySwapMiddle": "Swap middle range",
+    "strategyAvoidIl": "Avoid IL",
+    "avgAssetPriceOptional": "Avg asset price (optional)",
+    "optional": "optional",
+    "balance": "Balance:",
+    "max": "Max",
+    "amountExceedsBalance": "Amount exceeds balance",
+    "amount": "amount"
+  },
+  "confirm": {
+    "title": "Confirm strategy",
+    "pool": "Pool:",
+    "range": "Range:",
+    "currentPrice": "Current price:",
+    "deposit": "Deposit:",
+    "asset": "asset",
+    "stable": "stable",
+    "creating": "Creating…",
+    "createStrategy": "Create strategy"
+  },
+  "delegate": {
+    "title": "Approve automated rebalancing",
+    "description": "Allow the bot to rebalance this strategy when price leaves the range. You sign a session once in your wallet; the signed data is stored securely (in the database) and used only for automated rebalancing.",
+    "signingSession": "Signing session…",
+    "saving": "Saving…",
+    "approveButton": "Approve automated rebalancing",
+    "skipViewPositions": "Skip (view positions)"
+  },
+  "actions": {
+    "back": "Back",
+    "next": "Next",
+    "retry": "Retry",
+    "retrying": "Retrying…",
+    "disconnect": "Disconnect"
+  },
+  "language": {
+    "label": "Language",
+    "en": "English",
+    "es": "Spanish",
+    "zh": "Chinese",
+    "hi": "Hindi",
+    "ar": "Arabic",
+    "pt": "Portuguese",
+    "bn": "Bengali",
+    "ru": "Russian",
+    "ja": "Japanese",
+    "fr": "French"
+  }
+}

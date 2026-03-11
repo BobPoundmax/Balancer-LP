@@ -16,6 +16,14 @@ export async function getHealth(): Promise<{ ok: boolean }> {
   return data as { ok: boolean };
 }
 
+/** GET /api/config — bundler URL per chain for Biconomy session creation. */
+export async function getConfig(chainId?: number): Promise<{ bundlerUrlByChainId: Record<string, string> }> {
+  const params = chainId != null ? `?chainId=${chainId}` : '';
+  const r = await fetch(`${API_BASE}/api/config${params}`);
+  if (!r.ok) throw new Error('Failed to fetch config');
+  return r.json();
+}
+
 export async function getNetworks() {
   const r = await fetch(`${API_BASE}/api/networks`);
   if (!r.ok) throw new Error('Failed to fetch networks');
@@ -111,6 +119,8 @@ export type DelegatePayload = {
   sessionData?: unknown;
   /** Biconomy signers data for the session. */
   signersData?: unknown;
+  /** Smart account address from Biconomy; stored on wallet for execution worker. */
+  smartAccountAddress?: string;
 };
 
 export async function delegateStrategy(strategyId: string, payload?: DelegatePayload) {

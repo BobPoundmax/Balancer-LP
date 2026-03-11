@@ -1,9 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { useAccount, useBalance, useConnect, useDisconnect, useReadContract, useSignMessage } from 'wagmi';
+import { useTranslations } from 'next-intl';
+import { useAccount, useBalance, useConnect, useDisconnect, useReadContract, useSignMessage, useWalletClient, useSwitchChain } from 'wagmi';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { parseUnits, formatUnits } from 'viem';
+import { parseUnits, formatUnits, type Chain } from 'viem';
 import {
   API_BASE,
   getHealth,
@@ -22,6 +23,8 @@ import {
   stopTrackingStrategy,
 } from '../lib/api';
 import { ERC20_BALANCE_ABI } from '../lib/abis';
+import { createBiconomySession } from '../lib/biconomySession';
+import { arbitrum, base, optimism, polygon } from 'viem/chains';
 
 type Step = 'connect' | 'network' | 'pair' | 'fee' | 'params' | 'confirm' | 'delegate';
 
@@ -36,6 +39,18 @@ const PAIR_OPTIONS: { label: string; asset: string; stable: string }[] = [
 ];
 
 const FEE_TIERS = [500, 3000, 10000] as const;
+
+const CHAIN_ID_TO_VIEM_CHAIN: Record<number, Chain> = {
+  42161: arbitrum,
+  8453: base,
+  10: optimism,
+  137: polygon,
+};
+function getViemChain(chainId: number): Chain {
+  const chain = CHAIN_ID_TO_VIEM_CHAIN[chainId];
+  if (!chain) throw new Error(`Unsupported chain for Biconomy session: ${chainId}`);
+  return chain;
+}
 
 /** Chain IDs where WETH is wrapped native ETH; we show native + WETH as available balance. */
 const NATIVE_ETH_CHAIN_IDS = new Set([42161, 8453, 10]); // Arbitrum, Base, Optimism
@@ -65,6 +80,7 @@ function PositionCard({
   strategy: StrategyItem;
   onSuccess: () => void;
 }) {
+  const t = useTranslations('positionCard');
   const rebalanceMutation = useMutation({
     mutationFn: () =>
       rebalanceStrategy({
@@ -113,35 +129,35 @@ function PositionCard({
             className="btn btnIcon btnTrash"
             onClick={() => stopTrackingMutation.mutate()}
             disabled={stopTrackingMutation.isPending}
-            title="Отключить отслеживание и ребаланс (позиция остаётся открытой)"
-            aria-label="Отключить отслеживание и ребаланс"
+            title={t('stopTrackingTitle')}
+            aria-label={t('stopTrackingAria')}
           >
             {stopTrackingMutation.isPending ? '…' : '🗑'}
           </button>
         ) : (
-          <span className="trackingOffBadge" title="Отслеживание отключено">Отключено</span>
+          <span className="trackingOffBadge" title={t('trackingDisabledTitle')}>{t('trackingDisabled')}</span>
         )}
       </div>
       <p className="textMuted">
-        Range: {strategy.rangePercent}% | Type: {strategy.strategyType}
+        {t('rangeType', { range: strategy.rangePercent, type: strategy.strategyType })}
       </p>
       {!hasPosition && (
         <p className="textMuted" style={{ marginTop: 8 }}>
-          On-chain position not created yet. Complete the delegation step and ensure Biconomy bundler URL for this network is set in .env so the execution worker can submit the mint transaction.
+          {t('positionNotCreated')}
         </p>
       )}
       {strategy.latestPosition && (
-        <p className="textMuted">Position tokenId: {strategy.latestPosition.tokenId}</p>
+        <p className="textMuted">{t('positionTokenId')} {strategy.latestPosition.tokenId}</p>
       )}
       {strategy.metrics && (
         <div className="metrics">
-          <p>Deposit value: {strategy.metrics.depositValue != null ? strategy.metrics.depositValue : '—'}</p>
-          <p>Position value: {strategy.metrics.positionValue != null ? strategy.metrics.positionValue : '—'}</p>
-          <p>Fees: {strategy.metrics.fees != null ? strategy.metrics.fees : '—'}</p>
-          <p>Strategy PnL: {strategy.metrics.strategyPnl != null ? strategy.metrics.strategyPnl : '—'}</p>
-          <p>Hold benchmark: {strategy.metrics.holdBenchmark != null ? strategy.metrics.holdBenchmark : '—'}</p>
-          <p>Pure IL: {strategy.metrics.pureIl != null ? strategy.metrics.pureIl : '—'}</p>
-          <p>Net vs hold: {strategy.metrics.netVsHold != null ? strategy.metrics.netVsHold : '—'}</p>
+          <p>{t('depositValue')} {strategy.metrics.depositValue != null ? strategy.metrics.depositValue : '—'}</p>
+          <p>{t('positionValue')} {strategy.metrics.positionValue != null ? strategy.metrics.positionValue : '—'}</p>
+          <p>{t('fees')} {strategy.metrics.fees != null ? strategy.metrics.fees : '—'}</p>
+          <p>{t('strategyPnl')} {strategy.metrics.strategyPnl != null ? strategy.metrics.strategyPnl : '—'}</p>
+          <p>{t('holdBenchmark')} {strategy.metrics.holdBenchmark != null ? strategy.metrics.holdBenchmark : '—'}</p>
+          <p>{t('pureIl')} {strategy.metrics.pureIl != null ? strategy.metrics.pureIl : '—'}</p>
+          <p>{t('netVsHold')} {strategy.metrics.netVsHold != null ? strategy.metrics.netVsHold : '—'}</p>
         </div>
       )}
       <div className="positionCardActions">
@@ -151,7 +167,7 @@ function PositionCard({
           onClick={() => rebalanceMutation.mutate()}
           disabled={!hasPosition || rebalanceMutation.isPending}
         >
-          {rebalanceMutation.isPending ? 'Rebalancing…' : 'Manual Rebalance'}
+          {rebalanceMutation.isPending ? t('rebalancing') : t('manualRebalance')}
         </button>
         <button
           type="button"
@@ -159,7 +175,7 @@ function PositionCard({
           onClick={() => claimFeesMutation.mutate()}
           disabled={!hasPosition || claimFeesMutation.isPending}
         >
-          {claimFeesMutation.isPending ? 'Claiming…' : 'Claim Fees'}
+          {claimFeesMutation.isPending ? t('claiming') : t('claimFees')}
         </button>
         <button
           type="button"
@@ -167,14 +183,14 @@ function PositionCard({
           onClick={() => closePositionMutation.mutate()}
           disabled={!hasPosition || closePositionMutation.isPending}
         >
-          {closePositionMutation.isPending ? 'Closing…' : 'Close Position'}
+          {closePositionMutation.isPending ? t('closing') : t('closePosition')}
         </button>
       </div>
       {(rebalanceMutation.isError || claimFeesMutation.isError || closePositionMutation.isError || stopTrackingMutation.isError) && (
         <p className="textError">
           {(rebalanceMutation.error ?? claimFeesMutation.error ?? closePositionMutation.error ?? stopTrackingMutation.error) instanceof Error
             ? (rebalanceMutation.error ?? claimFeesMutation.error ?? closePositionMutation.error ?? stopTrackingMutation.error)!.message
-            : 'Action failed'}
+            : t('actionFailed')}
         </p>
       )}
     </div>
@@ -182,6 +198,8 @@ function PositionCard({
 }
 
 export default function Home() {
+  const t = useTranslations();
+  const tActions = useTranslations('actions');
   const [step, setStep] = useState<Step>('connect');
   const [selectedChainId, setSelectedChainId] = useState<number | null>(null);
   const [selectedPairLabel, setSelectedPairLabel] = useState<string>('');
@@ -194,11 +212,14 @@ export default function Home() {
   const [assetAmount, setAssetAmount] = useState<string>('');
   const [stableAmount, setStableAmount] = useState<string>('');
   const [createdStrategyId, setCreatedStrategyId] = useState<string | null>(null);
+  const [isSigningSession, setIsSigningSession] = useState(false);
 
   const { address, isConnected } = useAccount();
   const { connect, connectors, isPending: isConnectPending } = useConnect();
   const { disconnect } = useDisconnect();
   const queryClient = useQueryClient();
+  const { data: walletClient } = useWalletClient();
+  const { switchChainAsync } = useSwitchChain();
 
   const healthQuery = useQuery({
     queryKey: ['health'],
@@ -346,11 +367,11 @@ export default function Home() {
   if (step === 'connect') {
     return (
       <main className="app">
-        <h1>Balancer LP</h1>
-        <p className="textMuted">Concentrated liquidity — Mini App</p>
+        <h1>{t('app.title')}</h1>
+        <p className="textMuted">{t('app.subtitle')}</p>
         {!isConnected ? (
           <div className="card" style={{ marginTop: 24 }}>
-            <p className="textMuted" style={{ marginBottom: 16 }}>Connect wallet to get started.</p>
+            <p className="textMuted" style={{ marginBottom: 16 }}>{t('connect.prompt')}</p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {connectors.map((c) => (
                 <button
@@ -367,9 +388,9 @@ export default function Home() {
           </div>
         ) : showSignSessionCard ? (
           <div className="card" style={{ marginTop: 24 }}>
-            <h2 style={{ marginTop: 0 }}>Sign session</h2>
+            <h2 style={{ marginTop: 0 }}>{t('signSession.title')}</h2>
             <p className="textMuted" style={{ marginBottom: 16 }}>
-              Sign once to authorize the bot to execute rebalancing for your wallet. The signature is stored securely and used only for this app.
+              {t('signSession.description')}
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <button
@@ -392,14 +413,14 @@ export default function Home() {
                   }
                 }}
               >
-                {isSignPending || saveSessionMutation.isPending ? 'Signing…' : 'Sign session'}
+                {isSignPending || saveSessionMutation.isPending ? t('signSession.signing') : t('signSession.button')}
               </button>
               <button
                 type="button"
                 className="btn btnSecondary"
                 onClick={() => setSignSkipped(true)}
               >
-                Skip for now
+                {t('skipForNow')}
               </button>
             </div>
             {saveSessionMutation.isError && (
@@ -416,14 +437,14 @@ export default function Home() {
                 onClick={() => setStep('network')}
                 className="btn btnPrimary btnCreatePosition"
               >
-                Create Position
+                {t('createPosition')}
               </button>
             </div>
             <section className="openPositionsSection">
-              <h2>Open Positions</h2>
+              <h2>{t('openPositions')}</h2>
               {positions.length === 0 ? (
                 <div className="card">
-                  <p className="textMuted">No positions yet. Create one to get started.</p>
+                  <p className="textMuted">{t('noPositions')}</p>
                 </div>
               ) : (
                 <ul className="cardList">
@@ -455,27 +476,27 @@ export default function Home() {
 
     return (
       <main className="app">
-        <h2>Select network</h2>
+        <h2>{t('network.select')}</h2>
 
         {healthQuery.isLoading && (
-          <p className="textMuted">Checking backend…</p>
+          <p className="textMuted">{t('network.checkingBackend')}</p>
         )}
 
         {apiUp && networksLoading && (
-          <p className="textMuted">Loading networks…</p>
+          <p className="textMuted">{t('network.loadingNetworks')}</p>
         )}
 
         {healthQuery.isError && (
           <div className="errorBox">
-            <p>Backend unavailable. Check that the API is running and reachable.</p>
-            <p className="textMuted" style={{ wordBreak: 'break-all' }}>API URL: {API_BASE}</p>
+            <p>{t('network.backendUnavailable')}</p>
+            <p className="textMuted" style={{ wordBreak: 'break-all' }}>{t('network.apiUrl')} {API_BASE}</p>
           </div>
         )}
 
         {apiUp && !networksLoading && networksError && (
           <div className="errorBox">
-            <p>Failed to load networks. The request may have failed or timed out.</p>
-            <p className="textMuted" style={{ wordBreak: 'break-all' }}>API URL: {API_BASE}</p>
+            <p>{t('network.failedToLoad')}</p>
+            <p className="textMuted" style={{ wordBreak: 'break-all' }}>{t('network.apiUrl')} {API_BASE}</p>
             {networksError instanceof Error && (
               <p className="textMuted">{networksError.message}</p>
             )}
@@ -483,7 +504,7 @@ export default function Home() {
         )}
 
         {apiUp && !networksLoading && !networksError && networks.length === 0 && (
-          <p className="textMuted">No networks configured yet.</p>
+          <p className="textMuted">{t('network.noNetworks')}</p>
         )}
 
         {apiUp && !networksLoading && !networksError && networks.length > 0 && (
@@ -498,7 +519,7 @@ export default function Home() {
                     setStep('pair');
                   }}
                 >
-                  {n.name} <span className="textMuted">(chainId: {n.chainId})</span>
+                  {n.name} <span className="textMuted">({t('network.chainId')} {n.chainId})</span>
                 </button>
               </li>
             ))}
@@ -508,11 +529,11 @@ export default function Home() {
         <div className="actionsRow">
           {showRetry && (
             <button type="button" onClick={handleRetry} disabled={isRetrying} className="btn btnSecondary">
-              {isRetrying ? 'Retrying…' : 'Retry'}
+              {isRetrying ? tActions('retrying') : tActions('retry')}
             </button>
           )}
           <button type="button" onClick={() => setStep('connect')} className="btn btnGhost">
-            Back
+            {tActions('back')}
           </button>
         </div>
       </main>
@@ -525,11 +546,11 @@ export default function Home() {
     if (needChainSessionCheck && walletSessionChainLoading) {
       return (
         <main className="app">
-          <h2>Select pair</h2>
-          <p className="textMuted">Checking session for {selectedNetworkName}…</p>
+          <h2>{t('pair.select')}</h2>
+          <p className="textMuted">{t('pair.checkingSession', { name: selectedNetworkName })}</p>
           <div className="actionsRow" style={{ marginTop: 16 }}>
             <button type="button" onClick={() => setStep('network')} className="btn btnGhost">
-              Back
+              {tActions('back')}
             </button>
           </div>
         </main>
@@ -538,10 +559,10 @@ export default function Home() {
     if (showChainSignCard) {
       return (
         <main className="app">
-          <h2>Sign session for {selectedNetworkName}</h2>
+          <h2>{t('signSession.forNetwork', { name: selectedNetworkName })}</h2>
           <div className="card" style={{ marginTop: 24 }}>
             <p className="textMuted" style={{ marginBottom: 16 }}>
-              Sign once to authorize the bot to execute rebalancing on this network. The signature is stored for this chain only.
+              {t('signSession.chainDescription')}
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <button
@@ -565,14 +586,14 @@ export default function Home() {
                   }
                 }}
               >
-                {isSignPending || saveSessionMutation.isPending ? 'Signing…' : 'Sign session'}
+                {isSignPending || saveSessionMutation.isPending ? t('signSession.signing') : t('signSession.button')}
               </button>
               <button
                 type="button"
                 className="btn btnSecondary"
                 onClick={() => setSignSkippedChains((prev) => [...prev, selectedChainId!])}
               >
-                Skip for now
+                {t('skipForNow')}
               </button>
             </div>
             {saveSessionMutation.isError && (
@@ -583,7 +604,7 @@ export default function Home() {
           </div>
           <div className="actionsRow" style={{ marginTop: 16 }}>
             <button type="button" onClick={() => setStep('network')} className="btn btnGhost">
-              Back
+              {tActions('back')}
             </button>
           </div>
         </main>
@@ -595,10 +616,10 @@ export default function Home() {
     if (poolsLoading) {
       return (
         <main className="app">
-          <h2>Select pair</h2>
-          <p className="textMuted">Loading pairs…</p>
+          <h2>{t('pair.select')}</h2>
+          <p className="textMuted">{t('pair.loadingPairs')}</p>
           <div className="actionsRow">
-            <button type="button" onClick={() => setStep('network')} className="btn btnGhost">Back</button>
+            <button type="button" onClick={() => setStep('network')} className="btn btnGhost">{tActions('back')}</button>
           </div>
         </main>
       );
@@ -615,7 +636,7 @@ export default function Home() {
     );
     return (
       <main className="app">
-        <h2>Select pair</h2>
+        <h2>{t('pair.select')}</h2>
         <ul className="cardList">
           {availablePairs.map((opt) => (
             <li key={opt.label}>
@@ -634,7 +655,7 @@ export default function Home() {
           ))}
         </ul>
         {availablePairs.length === 0 && !!(pools as any[]).length && (
-          <p className="textMuted">No pairs for this network. Run seed to add USDC/USDT pools.</p>
+          <p className="textMuted">{t('pair.noPairs')}</p>
         )}
         <div className="actionsRow">
           <button
@@ -646,7 +667,7 @@ export default function Home() {
             }}
             className="btn btnGhost"
           >
-            Back
+            {tActions('back')}
           </button>
         </div>
       </main>
@@ -666,7 +687,7 @@ export default function Home() {
     return (
       <main className="app">
         <p className="pairHeader">{selectedPairLabel}</p>
-        <h2>Select fee</h2>
+        <h2>{t('fee.select')}</h2>
         <ul className="cardList">
           {FEE_TIERS.map((feeBps) => {
             const pool = pairPools.find((p: any) => p.feeBps === feeBps);
@@ -684,7 +705,7 @@ export default function Home() {
                   }}
                   disabled={!pool}
                 >
-                  {feeBps} bps {pool ? '' : <span className="textMuted">(not available)</span>}
+                  {feeBps} {t('fee.bps')} {pool ? '' : <span className="textMuted">({t('fee.notAvailable')})</span>}
                 </button>
               </li>
             );
@@ -700,7 +721,7 @@ export default function Home() {
             }}
             className="btn btnGhost"
           >
-            Back
+            {tActions('back')}
           </button>
         </div>
       </main>
@@ -711,10 +732,10 @@ export default function Home() {
     return (
       <main className="app">
         {selectedPairLabel && <p className="pairHeader">{selectedPairLabel}</p>}
-        <h2>Strategy parameters</h2>
+        <h2>{t('params.title')}</h2>
         <div className="card">
           <div className="inputGroup">
-            <label>Range %</label>
+            <label>{t('params.rangePercent')}</label>
             <input
               type="number"
               value={rangePercent}
@@ -724,31 +745,31 @@ export default function Home() {
             />
           </div>
           <div className="inputGroup">
-            <label>Strategy</label>
+            <label>{t('params.strategy')}</label>
             <select
               value={strategyType}
               onChange={(e) => setStrategyType(e.target.value as 'simple' | 'swap_middle' | 'avoid_il')}
             >
-              <option value="simple">Simple rebalance</option>
-              <option value="swap_middle">Swap middle range</option>
-              <option value="avoid_il">Avoid IL</option>
+              <option value="simple">{t('params.strategySimple')}</option>
+              <option value="swap_middle">{t('params.strategySwapMiddle')}</option>
+              <option value="avoid_il">{t('params.strategyAvoidIl')}</option>
             </select>
           </div>
           {strategyType === 'avoid_il' && (
             <div className="inputGroup">
-              <label>Avg asset price (optional)</label>
+              <label>{t('params.avgAssetPriceOptional')}</label>
               <input
                 type="number"
                 value={avgAssetPrice}
                 onChange={(e) => setAvgAssetPrice(e.target.value)}
-                placeholder="optional"
+                placeholder={t('params.optional')}
               />
             </div>
           )}
           <div className="inputGroup">
-            <label>{(selectedPairLabel === 'ETH/USDC' || selectedPairLabel === 'ETH/USDT') ? 'ETH' : (selectedPool?.token0Symbol ?? 'Asset')} amount</label>
+            <label>{(selectedPairLabel === 'ETH/USDC' || selectedPairLabel === 'ETH/USDT') ? 'ETH' : (selectedPool?.token0Symbol ?? t('confirm.asset'))} {t('params.amount')}</label>
             <p className="textMuted" style={{ marginBottom: 6 }}>
-              Balance: {token0BalanceError ? '—' : token0BalanceLoading ? '…' : formatUnits(effectiveAssetBalanceWei, 18)}
+              {t('params.balance')} {token0BalanceError ? '—' : token0BalanceLoading ? '…' : formatUnits(effectiveAssetBalanceWei, 18)}
             </p>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input
@@ -779,22 +800,22 @@ export default function Home() {
                 }}
                 disabled={token0BalanceError || (token0BalanceWei === undefined && !isWethPoolOnNativeEthChain) || effectiveAssetBalanceWei === BigInt(0)}
               >
-                Max
+                {t('params.max')}
               </button>
             </div>
             {(() => {
               try {
                 if (assetAmount !== '' && parseUnits(assetAmount || '0', 18) > effectiveAssetBalanceWei) {
-                  return <p className="textError" style={{ marginTop: 6 }}>Amount exceeds balance</p>;
+                  return <p className="textError" style={{ marginTop: 6 }}>{t('params.amountExceedsBalance')}</p>;
                 }
               } catch {}
               return null;
             })()}
           </div>
           <div className="inputGroup">
-            <label>{selectedPool?.token1Symbol ?? 'Stable'} amount</label>
+            <label>{selectedPool?.token1Symbol ?? t('confirm.stable')} {t('params.amount')}</label>
             <p className="textMuted" style={{ marginBottom: 6 }}>
-              Balance: {token1BalanceError ? '—' : token1BalanceLoading ? '…' : formatUnits(token1BalanceWei ?? BigInt(0), 6)}
+              {t('params.balance')} {token1BalanceError ? '—' : token1BalanceLoading ? '…' : formatUnits(token1BalanceWei ?? BigInt(0), 6)}
             </p>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input
@@ -825,13 +846,13 @@ export default function Home() {
                 }}
                 disabled={token1BalanceError || token1BalanceWei === undefined || token1BalanceWei === BigInt(0)}
               >
-                Max
+                {t('params.max')}
               </button>
             </div>
             {(() => {
               try {
                 if (token1BalanceWei != null && stableAmount !== '' && parseUnits(stableAmount || '0', 6) > token1BalanceWei) {
-                  return <p className="textError" style={{ marginTop: 6 }}>Amount exceeds balance</p>;
+                  return <p className="textError" style={{ marginTop: 6 }}>{t('params.amountExceedsBalance')}</p>;
                 }
               } catch {}
               return null;
@@ -851,9 +872,9 @@ export default function Home() {
               return false;
             })()}
           >
-            Next
+            {tActions('next')}
           </button>
-          <button type="button" onClick={() => setStep('fee')} className="btn btnGhost">Back</button>
+          <button type="button" onClick={() => setStep('fee')} className="btn btnGhost">{tActions('back')}</button>
         </div>
       </main>
     );
@@ -863,12 +884,12 @@ export default function Home() {
     const price = poolPrice?.price ?? null;
     return (
       <main className="app">
-        <h2>Confirm strategy</h2>
+        <h2>{t('confirm.title')}</h2>
         <div className="card">
-          <p><strong>Pool:</strong> {(selectedPairLabel === 'ETH/USDC' || selectedPairLabel === 'ETH/USDT') ? 'ETH' : selectedPool?.token0Symbol}/{selectedPool?.token1Symbol} <span className="textMuted">({selectedPool?.feeBps} bps)</span></p>
-          <p><strong>Range:</strong> {rangePercent}%</p>
-          <p><strong>Current price:</strong> {price != null ? price : '—'}</p>
-          <p><strong>Deposit:</strong> asset {assetAmount || '0'}, stable {stableAmount || '0'}</p>
+          <p><strong>{t('confirm.pool')}</strong> {(selectedPairLabel === 'ETH/USDC' || selectedPairLabel === 'ETH/USDT') ? 'ETH' : selectedPool?.token0Symbol}/{selectedPool?.token1Symbol} <span className="textMuted">({selectedPool?.feeBps} {t('fee.bps')})</span></p>
+          <p><strong>{t('confirm.range')}</strong> {rangePercent}%</p>
+          <p><strong>{t('confirm.currentPrice')}</strong> {price != null ? price : '—'}</p>
+          <p><strong>{t('confirm.deposit')}</strong> {t('confirm.asset')} {assetAmount || '0'}, {t('confirm.stable')} {stableAmount || '0'}</p>
         </div>
         <div className="actionsRow">
           <button
@@ -902,9 +923,9 @@ export default function Home() {
               })()
             }
           >
-            {createMutation.isPending ? 'Creating…' : 'Create strategy'}
+            {createMutation.isPending ? t('confirm.creating') : t('confirm.createStrategy')}
           </button>
-          <button type="button" onClick={() => setStep('params')} className="btn btnGhost">Back</button>
+          <button type="button" onClick={() => setStep('params')} className="btn btnGhost">{tActions('back')}</button>
         </div>
         {createMutation.isError && (
           <p className="textError">{(createMutation.error as Error).message}</p>
@@ -913,30 +934,75 @@ export default function Home() {
     );
   }
 
+  const handleDelegateClick = async () => {
+    if (!createdStrategyId) return;
+    const pool = selectedPool as { token0Address?: string; token1Address?: string; network?: { chainId: number; nonfungiblePositionManagerAddress: string } } | null;
+    const canCreateSession =
+      address &&
+      pool?.network &&
+      typeof pool.network.chainId === 'number' &&
+      pool.network.nonfungiblePositionManagerAddress &&
+      pool.token0Address &&
+      pool.token1Address &&
+      walletClient;
+
+    if (canCreateSession) {
+      try {
+        setIsSigningSession(true);
+        const chainId = pool.network!.chainId;
+        const chain = getViemChain(chainId);
+        if (switchChainAsync) await switchChainAsync({ chainId });
+        const npmAddress = pool.network!.nonfungiblePositionManagerAddress;
+        const token0Address = pool.token0Address!;
+        const token1Address = pool.token1Address!;
+        const result = await createBiconomySession({
+          chainId,
+          chain,
+          walletClient,
+          npmAddress,
+          token0Address,
+          token1Address,
+        });
+        delegateMutation.mutate({
+          sessionData: result.sessionData,
+          signersData: result.signersData,
+          smartAccountAddress: result.smartAccountAddress,
+        });
+        return;
+      } catch (err) {
+        console.error('Biconomy session creation failed', err);
+        delegateMutation.mutate(undefined);
+      } finally {
+        setIsSigningSession(false);
+      }
+    }
+    delegateMutation.mutate(undefined);
+  };
+
   if (step === 'delegate') {
     return (
       <main className="app">
-        <h2>Approve automated rebalancing</h2>
+        <h2>{t('delegate.title')}</h2>
         <div className="card">
           <p className="textMuted">
-            Allow the bot to rebalance this strategy when price leaves the range. You sign a session once in your wallet; the signed data is stored securely (in the database) and used only for automated rebalancing.
+            {t('delegate.description')}
           </p>
         </div>
         <div className="actionsRow">
           <button
             type="button"
             className="btn btnPrimary"
-            onClick={() => delegateMutation.mutate(undefined)}
-            disabled={delegateMutation.isPending || !createdStrategyId}
+            onClick={() => handleDelegateClick()}
+            disabled={delegateMutation.isPending || isSigningSession || !createdStrategyId}
           >
-            {delegateMutation.isPending ? 'Saving…' : 'Approve automated rebalancing'}
+            {isSigningSession ? t('delegate.signingSession') : delegateMutation.isPending ? t('delegate.saving') : t('delegate.approveButton')}
           </button>
           <button
             type="button"
             className="btn btnSecondary"
             onClick={() => { queryClient.invalidateQueries({ queryKey: ['positions', address] }); setStep('connect'); }}
           >
-            Skip (view positions)
+            {t('delegate.skipViewPositions')}
           </button>
         </div>
         {delegateMutation.isError && (

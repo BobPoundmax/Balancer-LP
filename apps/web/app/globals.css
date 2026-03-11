@@ -301,6 +301,34 @@ body {
   gap: 12px;
 }
 
+.languageSelector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.languageSelectorLabel {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.languageSelectorSelect {
+  padding: 6px 10px;
+  font-size: 0.875rem;
+  font-family: inherit;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.languageSelectorSelect:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 .appHeaderAddress {
   font-size: 0.875rem;
   color: var(--text-secondary);
