@@ -234,6 +234,7 @@ server.get<{ Querystring: { wallet: string } }>('/api/positions', async (req, re
         rangePercent: Number(s.rangePercent),
         strategyType: s.strategyType,
         avgAssetPrice: s.avgAssetPrice != null ? Number(s.avgAssetPrice) : null,
+        swapShareBps: s.swapShareBps ?? null,
         active: s.active,
         latestPosition: pos ?? null,
         createdAt: s.createdAt,
@@ -423,6 +424,9 @@ server.post<{
   }
 );
 
+/** POST /api/strategy/create — create strategy for a specific Uniswap v3 pool.
+ * For mid-range rebalance in the same pool, pass strategyType = "swap_middle".
+ */
 server.post<{
   Body: {
     walletAddress: string;
@@ -430,6 +434,8 @@ server.post<{
     rangePercent: number;
     strategyType: string;
     avgAssetPrice?: number;
+    /** Optional: share of collected single-sided balance to swap on rebalance (0–10000 bps, default 5000). */
+    swapShareBps?: number;
     assetAmount?: string;
     stableAmount?: string;
     /** Token amounts in wei (for mint first position; enables batched approve+mint). */
@@ -442,11 +448,27 @@ server.post<{
     preHandler: [optionalTelegramInitDataHook],
   },
   async (req, reply) => {
-  const { walletAddress, poolId, rangePercent, strategyType, avgAssetPrice, amount0Desired, amount1Desired } = req.body;
+  const {
+    walletAddress,
+    poolId,
+    rangePercent,
+    strategyType,
+    avgAssetPrice,
+    swapShareBps,
+    amount0Desired,
+    amount1Desired,
+  } = req.body;
   if (!walletAddress || !poolId || rangePercent == null || !strategyType) {
     return reply.status(400).send({
       error: 'walletAddress, poolId, rangePercent, strategyType are required',
     });
+  }
+  if (swapShareBps != null) {
+    if (!Number.isInteger(swapShareBps) || swapShareBps < 0 || swapShareBps > 10_000) {
+      return reply
+        .status(400)
+        .send({ error: 'swapShareBps must be an integer between 0 and 10000 (basis points)' });
+    }
   }
   if (!STRATEGY_TYPES.includes(strategyType as any)) {
     return reply.status(400).send({ error: 'strategyType must be one of: simple, swap_middle, avoid_il' });
@@ -479,6 +501,7 @@ server.post<{
       strategyType,
       avgAssetPrice: avgAssetPrice != null ? avgAssetPrice : undefined,
       executionType: 'biconomy',
+      swapShareBps: swapShareBps != null ? swapShareBps : undefined,
     },
     include: { pool: { include: { network: true } } },
   });
@@ -506,6 +529,7 @@ server.post<{
       rangePercent: Number(strategy.rangePercent),
       strategyType: strategy.strategyType,
       avgAssetPrice: strategy.avgAssetPrice != null ? Number(strategy.avgAssetPrice) : null,
+      swapShareBps: strategy.swapShareBps ?? null,
       createdAt: strategy.createdAt,
     },
     jobId,
@@ -526,6 +550,10 @@ server.post<{ Body: { strategyId: string } }>('/api/strategy/check', async (req,
   return { jobId, message: 'Strategy check job enqueued' };
 });
 
+/** POST /api/strategy/rebalance — manual rebalance trigger for a specific strategy.
+ * Primary flow: automatic rebalance comes from Strategy Engine cron; this endpoint is for
+ * manual overrides (e.g. user taps "Rebalance now" in the UI).
+ */
 server.post<{
   Body: { strategyId: string; positionId?: string; reason?: string };
 }>('/api/strategy/rebalance', async (req, reply) => {

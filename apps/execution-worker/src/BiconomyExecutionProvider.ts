@@ -10,6 +10,7 @@
  */
 
 import path from 'path';
+import fs from 'fs';
 import { SessionFileStorage } from '@biconomy/session-file-storage';
 import type { ExecutionProvider, TransactionRequest } from './ExecutionProvider.js';
 import { StubExecutionProvider } from './ExecutionProvider.js';
@@ -80,6 +81,10 @@ class BiconomyExecutionProvider implements ExecutionProvider {
     const hexAddress = accountAddress as `0x${string}`;
     const basePath = sessionStoragePath ?? './sessionStorageData';
     const perChainPath = path.join(path.resolve(basePath), String(chainId));
+    // Ensure per-chain directory exists so SessionFileStorage can create its own subfolder inside it.
+    if (!fs.existsSync(perChainPath)) {
+      fs.mkdirSync(perChainPath, { recursive: true });
+    }
     return new SessionFileStorage(hexAddress, perChainPath);
   }
 

@@ -283,10 +283,13 @@ async function processRebalance(
   // Optional swap step for swap_middle: привести объём к более симметричному вокруг текущей цены.
   if (strategy.strategyType === 'swap_middle' && pool.network.swapRouterAddress) {
     const router = pool.network.swapRouterAddress;
+    const swapShareBps = strategy.swapShareBps ?? 5000; // default 50% if not configured
+    const swapShare = BigInt(swapShareBps);
+    const BPS_DENOMINATOR = 10_000n;
     // Если мы полностью в одном токене — меняем половину на другой токен.
     try {
       if (amount0 > 0n && amount1 === 0n) {
-        const amountIn = amount0 / 2n;
+        const amountIn = (amount0 * swapShare) / BPS_DENOMINATOR;
         if (amountIn > 0n) {
           const approveData = encodeApprove(router, amountIn);
           const { txHash: approveTx } = await executionProvider.submitTransaction({
@@ -324,7 +327,7 @@ async function processRebalance(
           amount1 = balancesAfter.balance1;
         }
       } else if (amount1 > 0n && amount0 === 0n) {
-        const amountIn = amount1 / 2n;
+        const amountIn = (amount1 * swapShare) / BPS_DENOMINATOR;
         if (amountIn > 0n) {
           const approveData = encodeApprove(router, amountIn);
           const { txHash: approveTx } = await executionProvider.submitTransaction({
