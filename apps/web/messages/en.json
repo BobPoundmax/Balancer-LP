@@ -10,6 +10,7 @@
     "title": "Sign session",
     "description": "Sign once to authorize the bot to execute rebalancing for your wallet. The signature is stored securely and used only for this app.",
     "button": "Sign session",
+    "checking": "Checking session…",
     "signing": "Signing…",
     "forNetwork": "Sign session for {name}",
     "chainDescription": "Sign once to authorize the bot to execute rebalancing on this network. The signature is stored for this chain only."
@@ -62,13 +63,25 @@
     "bps": "bps",
     "notAvailable": "not available"
   },
+  "paramsProportion": {
+    "targetRatio": "Target ratio (by ticks and price): {ratio} {stable}/{asset}",
+    "needSwap": "Swap {amount} {tokenIn} → {tokenOut} to match proportion.",
+    "proportionsOk": "Proportions match. You can proceed.",
+    "swapButton": "Swap",
+    "noRouter": "Swap router not configured for this network. Configure it to fix proportions."
+  },
   "params": {
     "title": "Strategy parameters",
     "rangePercent": "Range %",
+    "tickRangeHalf": "Tick count (±)",
+    "priceRange": "Price range",
     "strategy": "Strategy",
     "strategySimple": "Simple rebalance",
     "strategySwapMiddle": "Swap middle range",
     "strategyAvoidIl": "Avoid IL",
+    "swapSharePercent": "Swap share on rebalance (%)",
+    "swapSharePercentHint": "Share of single-sided balance to swap to the other token (0–100). Used when opening position with one token or on rebalance.",
+    "oneSidedHint": "If you have only one token of the pair, on the next step you can swap part of it for the other token before adding liquidity.",
     "avgAssetPriceOptional": "Avg asset price (optional)",
     "optional": "optional",
     "balance": "Balance:",
@@ -80,6 +93,7 @@
     "title": "Confirm strategy",
     "pool": "Pool:",
     "range": "Range:",
+    "tickRange": "Tick range:",
     "currentPrice": "Current price:",
     "deposit": "Deposit:",
     "asset": "asset",
@@ -87,13 +101,42 @@
     "creating": "Creating…",
     "createStrategy": "Create strategy"
   },
+  "openPosition": {
+    "title": "Open position",
+    "description": "Sign 3 transactions in your wallet: Approve token0, Approve token1, then Mint position. No automation — you keep full control.",
+    "button": "Sign and open position",
+    "signing": "Signing…",
+    "skipToDelegate": "Skip (use bot later)"
+  },
+  "doSwap": {
+    "title": "Step 1: Swap",
+    "description": "Swap to balance token and stable amounts (50/50 by value). If already balanced, go to mint.",
+    "swapAction": "Swap {amount} {tokenIn} → {tokenOut}",
+    "execute": "Execute swap",
+    "noSwapNeeded": "Amounts already balanced. Click below to go to mint.",
+    "nextMint": "Next: Mint position",
+    "noRouter": "Swap router not configured for this network.",
+    "signing": "Signing…"
+  },
+  "mintPosition": {
+    "title": "Step 2: Mint position",
+    "description": "Create the liquidity position with the balanced amounts.",
+    "button": "Mint position",
+    "signing": "Signing…"
+  },
   "delegate": {
     "title": "Approve automated rebalancing",
     "description": "Allow the bot to rebalance this strategy when price leaves the range. You sign a session once in your wallet; the signed data is stored securely (in the database) and used only for automated rebalancing.",
+    "positionQueued": "Position is being created in the background. Complete the step below so the bot can manage it once the position is open.",
     "signingSession": "Signing session…",
     "saving": "Saving…",
     "approveButton": "Approve automated rebalancing",
     "skipViewPositions": "Skip (view positions)"
+  },
+  "rebalance": {
+    "title": "Manual rebalance",
+    "range": "Range:",
+    "cancel": "Cancel"
   },
   "actions": {
     "back": "Back",

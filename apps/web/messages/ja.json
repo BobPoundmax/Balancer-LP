@@ -10,6 +10,7 @@
     "title": "セッションに署名",
     "description": "ボットがウォレットのリバランスを実行することを承認するため、1回署名してください。署名は安全に保存され、このアプリでのみ使用されます。",
     "button": "セッションに署名",
+    "checking": "セッション確認中…",
     "signing": "署名中…",
     "forNetwork": "{name}のセッションに署名",
     "chainDescription": "このネットワークでリバランスを実行することをボットに承認するため、1回署名してください。署名はこのチェーンのみに保存されます。"
@@ -62,13 +63,25 @@
     "bps": "bps",
     "notAvailable": "利用不可"
   },
+  "paramsProportion": {
+    "targetRatio": "目標比率（ティックと価格）：{ratio} {stable}/{asset}",
+    "needSwap": "比例に合わせて {amount} {tokenIn} → {tokenOut} をスワップ。",
+    "proportionsOk": "比例は正しいです。次へ進めます。",
+    "swapButton": "スワップ",
+    "noRouter": "このネットワークにスワップルーターが設定されていません。比例を合わせるには設定してください。"
+  },
   "params": {
     "title": "戦略パラメータ",
     "rangePercent": "レンジ %",
+    "tickRangeHalf": "ティック数 (±)",
+    "priceRange": "価格レンジ",
     "strategy": "戦略",
     "strategySimple": "シンプルリバランス",
     "strategySwapMiddle": "中間レンジスワップ",
     "strategyAvoidIl": "IL回避",
+    "swapSharePercent": "リバランス時のスワップ割合 (%)",
+    "swapSharePercentHint": "片側残高のうち他トークンとスワップする割合 (0–100)。片トークンでポジションを開く場合やリバランス時に使用。",
+    "oneSidedHint": "ペアの片方のトークンしかお持ちでない場合、次のステップで流動性追加前に一部を他トークンとスワップできます。",
     "avgAssetPriceOptional": "平均資産価格（任意）",
     "optional": "任意",
     "balance": "残高:",
@@ -80,6 +93,7 @@
     "title": "戦略を確認",
     "pool": "プール:",
     "range": "レンジ:",
+    "tickRange": "ティックレンジ:",
     "currentPrice": "現在価格:",
     "deposit": "デポジット:",
     "asset": "資産",
@@ -90,6 +104,7 @@
   "delegate": {
     "title": "自動リバランスを承認",
     "description": "価格がレンジを外れたときにボットがこの戦略をリバランスすることを許可します。ウォレットで1回セッションに署名すると、署名データは安全に保存され、自動リバランスにのみ使用されます。",
+    "positionQueued": "ポジションはバックグラウンドで作成中です。ポジションが開いたらボットが管理できるよう、以下の手順を完了してください。",
     "signingSession": "セッションに署名中…",
     "saving": "保存中…",
     "approveButton": "自動リバランスを承認",

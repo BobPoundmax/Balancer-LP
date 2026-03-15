@@ -32,6 +32,64 @@ export function alignTickUpper(tick: number, tickSpacing: number): number {
 }
 
 /**
+ * sqrt(price) at a given tick (price = Q^tick = token1 per token0, human).
+ * Used for liquidity amount ratio in range.
+ */
+function sqrtPriceAtTick(tick: number): number {
+  return Math.pow(Q, tick / 2);
+}
+
+/**
+ * Get the ratio amount1/amount0 (token1 per token0) in human units for adding liquidity
+ * in the range [tickLower, tickUpper] at the given current price.
+ * Uses Uniswap V3 style: amount0 ∝ (1/sqrt(P) - 1/sqrt(Pb)), amount1 ∝ (sqrt(P) - sqrt(Pa)).
+ * Returns ratioToken1PerToken0 so that amount1_human = amount0_human * ratioToken1PerToken0.
+ */
+export function getAmountsRatioForRange(
+  price: number,
+  tickLower: number,
+  tickUpper: number,
+  decimals0: number,
+  decimals1: number
+): number {
+  if (price <= 0) return 0;
+  const sqrtP = Math.sqrt(price);
+  const sqrtPa = sqrtPriceAtTick(tickLower);
+  const sqrtPb = sqrtPriceAtTick(tickUpper);
+  // Price must be inside range for both amounts to be non-zero
+  const priceLower = tickToPrice(tickLower);
+  const priceUpper = tickToPrice(tickUpper);
+  if (price <= priceLower) return 0; // only token0 needed
+  if (price >= priceUpper) return Infinity; // only token1 needed
+  const invDiff = 1 / sqrtP - 1 / sqrtPb;
+  if (invDiff <= 0) return 0;
+  const amount1PerAmount0Raw = (sqrtP - sqrtPa) / invDiff;
+  // Convert to human ratio: amount1/amount0 in human = (amount1_raw/10^d1)/(amount0_raw/10^d0) = amount1PerAmount0Raw * 10^(decimals0 - decimals1)
+  return amount1PerAmount0Raw * Math.pow(10, decimals0 - decimals1);
+}
+
+/**
+ * Compute lower and upper ticks from current tick and half-width in tick steps (e.g. ±3 steps).
+ * lowerTick = alignTickLower(currentTick - tickCountHalf * tickSpacing, tickSpacing)
+ * upperTick = alignTickUpper(currentTick + tickCountHalf * tickSpacing, tickSpacing)
+ */
+export function getTicksFromTickCount(
+  currentTick: number,
+  tickCountHalf: number,
+  tickSpacing: number
+): { lowerTick: number; upperTick: number } {
+  const lowerTick = alignTickLower(
+    currentTick - tickCountHalf * tickSpacing,
+    tickSpacing
+  );
+  const upperTick = alignTickUpper(
+    currentTick + tickCountHalf * tickSpacing,
+    tickSpacing
+  );
+  return { lowerTick, upperTick };
+}
+
+/**
  * Compute lower and upper ticks from a price and range percent, aligned to spacing.
  * For symmetric range around P: lower = P / sqrt(1+λ), upper = P * sqrt(1+λ).
  * tick = log(price)/log(1.0001); then align.

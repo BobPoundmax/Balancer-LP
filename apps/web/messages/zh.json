@@ -10,6 +10,7 @@
     "title": "签署会话",
     "description": "签署一次以授权机器人为您的钱包执行再平衡。签名安全存储，仅用于本应用。",
     "button": "签署会话",
+    "checking": "正在验证会话…",
     "signing": "签署中…",
     "forNetwork": "为 {name} 签署会话",
     "chainDescription": "签署一次以授权机器人在此网络上执行再平衡。签名仅存储于此链。"
@@ -62,13 +63,25 @@
     "bps": "bps",
     "notAvailable": "不可用"
   },
+  "paramsProportion": {
+    "targetRatio": "目标比例（按 tick 和价格）：{ratio} {stable}/{asset}",
+    "needSwap": "兑换 {amount} {tokenIn} → {tokenOut} 以匹配比例。",
+    "proportionsOk": "比例正确。可以继续。",
+    "swapButton": "兑换",
+    "noRouter": "此网络未配置 Swap 路由器。请配置以调整比例。"
+  },
   "params": {
     "title": "策略参数",
     "rangePercent": "范围 %",
+    "tickRangeHalf": "档位数量 (±)",
+    "priceRange": "价格范围",
     "strategy": "策略",
     "strategySimple": "简单再平衡",
     "strategySwapMiddle": "中间范围互换",
     "strategyAvoidIl": "避免无常损失",
+    "swapSharePercent": "再平衡时互换比例 (%)",
+    "swapSharePercentHint": "单边余额中用于互换为另一代币的比例 (0–100)。在单币开仓或再平衡时使用。",
+    "oneSidedHint": "若您只有交易对中的一种代币，下一步可先互换部分为另一种代币再添加流动性。",
     "avgAssetPriceOptional": "平均资产价格（可选）",
     "optional": "可选",
     "balance": "余额:",
@@ -80,6 +93,7 @@
     "title": "确认策略",
     "pool": "池:",
     "range": "范围:",
+    "tickRange": "档位范围:",
     "currentPrice": "当前价格:",
     "deposit": "存入:",
     "asset": "资产",
@@ -90,6 +104,7 @@
   "delegate": {
     "title": "批准自动再平衡",
     "description": "允许机器人在价格离开范围时再平衡此策略。您在钱包中签署一次会话；签名数据安全存储（在数据库中），仅用于自动再平衡。",
+    "positionQueued": "头寸正在后台创建。请完成以下步骤，以便头寸开后机器人可以管理。",
     "signingSession": "签署会话…",
     "saving": "保存中…",
     "approveButton": "批准自动再平衡",

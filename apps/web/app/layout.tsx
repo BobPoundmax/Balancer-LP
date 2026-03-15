@@ -16,8 +16,8 @@ export default async function RootLayout({
   const locale = await getLocale();
   const messages = await getMessages();
   return (
-    <html lang={locale} className={inter.className} dir={locale === 'ar' ? 'rtl' : 'ltr'}>
-      <body>
+    <html lang={locale} className={inter.className} dir={locale === 'ar' ? 'rtl' : 'ltr'} suppressHydrationWarning>
+      <body suppressHydrationWarning>
         <NextIntlClientProvider locale={locale} messages={messages}>
           <Providers>
             <TelegramInit />

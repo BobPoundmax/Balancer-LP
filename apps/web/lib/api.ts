@@ -92,8 +92,12 @@ export async function createStrategy(body: {
   walletAddress: string;
   poolId: string;
   rangePercent: number;
+  /** Half-width of tick range in steps (e.g. 3 = ±3 ticks). Sent to API when supported. */
+  tickRangeHalf?: number;
   strategyType: string;
   avgAssetPrice?: number;
+  /** Share of single-sided balance to swap on rebalance / before first mint (0–10000 bps). */
+  swapShareBps?: number;
   assetAmount?: string;
   stableAmount?: string;
   /** Token amounts in wei for initial mint (enables batched approve+mint in worker). */
@@ -121,7 +125,24 @@ export type DelegatePayload = {
   signersData?: unknown;
   /** Smart account address from Biconomy; stored on wallet for execution worker. */
   smartAccountAddress?: string;
+  /** Token amounts in wei for initial mint; sent when delegating so API can enqueue mint job after session is saved. */
+  amount0Desired?: string;
+  amount1Desired?: string;
 };
+
+/** Register a position after user has minted on-chain (MVP manual flow). */
+export async function registerPosition(strategyId: string, body: { tokenId: string; lowerTick: number; upperTick: number }) {
+  const r = await fetch(`${API_BASE}/api/strategy/${encodeURIComponent(strategyId)}/position`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getTelegramInitDataHeader() },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error((e as { error?: string }).error ?? 'Failed to register position');
+  }
+  return r.json();
+}
 
 export async function delegateStrategy(strategyId: string, payload?: DelegatePayload) {
   const r = await fetch(`${API_BASE}/api/strategy/${encodeURIComponent(strategyId)}/delegate`, {

@@ -47,7 +47,7 @@ describe('API /api/strategy/create', () => {
 
     expect(res.statusCode).toBe(400);
     const body = res.json() as { error: string };
-    expect(body.error).toContain('walletAddress, poolId, rangePercent, strategyType are required');
+    expect(body.error).toContain('walletAddress, poolId, strategyType are required');
   });
 
   it('returns 400 when strategyType is invalid', async () => {

@@ -25,5 +25,7 @@ export {
   tickToPrice,
   alignTickLower,
   alignTickUpper,
+  getTicksFromTickCount,
+  getAmountsRatioForRange,
   rangeTicksFromPrice,
 } from './tickMath.js';

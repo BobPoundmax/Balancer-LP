@@ -10,6 +10,7 @@
     "title": "Signer la session",
     "description": "Signez une fois pour autoriser le bot à exécuter le rééquilibrage pour votre portefeuille. La signature est stockée de manière sécurisée et utilisée uniquement pour cette application.",
     "button": "Signer la session",
+    "checking": "Vérification de la session…",
     "signing": "Signature en cours…",
     "forNetwork": "Signer la session pour {name}",
     "chainDescription": "Signez une fois pour autoriser le bot à exécuter le rééquilibrage sur ce réseau. La signature est stockée pour cette chaîne uniquement."
@@ -62,13 +63,25 @@
     "bps": "bps",
     "notAvailable": "non disponible"
   },
+  "paramsProportion": {
+    "targetRatio": "Ratio cible (ticks et prix) : {ratio} {stable}/{asset}",
+    "needSwap": "Échanger {amount} {tokenIn} → {tokenOut} pour respecter la proportion.",
+    "proportionsOk": "Proportions correctes. Vous pouvez continuer.",
+    "swapButton": "Swap",
+    "noRouter": "Swap router non configuré pour ce réseau. Configurez-le pour ajuster les proportions."
+  },
   "params": {
     "title": "Paramètres de la stratégie",
     "rangePercent": "Plage %",
+    "tickRangeHalf": "Nombre de ticks (±)",
+    "priceRange": "Fourchette de prix",
     "strategy": "Stratégie",
     "strategySimple": "Rééquilibrage simple",
     "strategySwapMiddle": "Swap plage médiane",
     "strategyAvoidIl": "Éviter l'IL",
+    "swapSharePercent": "Part du swap au rebalance (%)",
+    "swapSharePercentHint": "Part du solde unilatéral à échanger contre l'autre token (0–100). Utilisé à l'ouverture avec un token ou au rebalance.",
+    "oneSidedHint": "Si vous n'avez qu'un token de la paire, à l'étape suivante vous pourrez en échanger une partie contre l'autre token avant d'ajouter de la liquidité.",
     "avgAssetPriceOptional": "Prix moyen de l'actif (optionnel)",
     "optional": "optionnel",
     "balance": "Solde :",
@@ -80,6 +93,7 @@
     "title": "Confirmer la stratégie",
     "pool": "Pool :",
     "range": "Plage :",
+    "tickRange": "Plage de ticks :",
     "currentPrice": "Prix actuel :",
     "deposit": "Dépôt :",
     "asset": "actif",
@@ -90,6 +104,7 @@
   "delegate": {
     "title": "Approuver le rééquilibrage automatisé",
     "description": "Autorisez le bot à rééquilibrer cette stratégie lorsque le prix sort de la plage. Vous signez une session une fois dans votre portefeuille ; les données signées sont stockées de manière sécurisée et utilisées uniquement pour le rééquilibrage automatisé.",
+    "positionQueued": "La position est en cours de création en arrière-plan. Complétez l'étape ci-dessous pour que le bot puisse la gérer une fois la position ouverte.",
     "signingSession": "Signature de la session…",
     "saving": "Enregistrement…",
     "approveButton": "Approuver le rééquilibrage automatisé",

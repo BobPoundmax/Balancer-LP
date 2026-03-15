@@ -162,6 +162,8 @@ export type CreateBiconomySessionParams = {
   /** Token0 and token1 for approve policies */
   token0Address: string;
   token1Address: string;
+  /** SwapRouter address for rebalance swap; if provided, session will allow approve(token0/1 → router) and exactInputSingle. */
+  swapRouterAddress?: string | null;
 };
 
 export type CreateBiconomySessionResult = {
@@ -176,7 +178,7 @@ export type CreateBiconomySessionResult = {
  * for NPM (mint, increaseLiquidity, decreaseLiquidity, collect) and ERC20 approve.
  */
 export async function createBiconomySession(params: CreateBiconomySessionParams): Promise<CreateBiconomySessionResult> {
-  const { chainId, chain, walletClient, npmAddress, token0Address, token1Address } = params;
+  const { chainId, chain, walletClient, npmAddress, token0Address, token1Address, swapRouterAddress } = params;
 
   const config = await getConfig(chainId);
   const bundlerUrl = config.bundlerUrlByChainId?.[String(chainId)];
@@ -202,17 +204,17 @@ export async function createBiconomySession(params: CreateBiconomySessionParams)
 
   const { sessionKeyAddress } = await createSessionKeyEOA(smartAccount, chain, exportableStorage);
 
-  const smartAccountAddressHex = smartAccountAddress as Hex;
+  const npmAddressHex = npmAddress as Hex;
   const interval = { validUntil: 0, validAfter: 0 };
   const valueLimit = BigInt(0);
 
-  const leaves = [
+  const leaves: Parameters<typeof createBatchSession>[2] = [
     createABISessionDatum({
       interval,
       sessionKeyAddress: sessionKeyAddress as Hex,
       contractAddress: token0Address as Hex,
       functionSelector: 'approve(address,uint256)',
-      rules: [{ offset: 0, condition: 0, referenceValue: smartAccountAddressHex }],
+      rules: [{ offset: 0, condition: 0, referenceValue: npmAddressHex }],
       valueLimit,
     }),
     createABISessionDatum({
@@ -220,7 +222,7 @@ export async function createBiconomySession(params: CreateBiconomySessionParams)
       sessionKeyAddress: sessionKeyAddress as Hex,
       contractAddress: token1Address as Hex,
       functionSelector: 'approve(address,uint256)',
-      rules: [{ offset: 0, condition: 0, referenceValue: smartAccountAddressHex }],
+      rules: [{ offset: 0, condition: 0, referenceValue: npmAddressHex }],
       valueLimit,
     }),
     createABISessionDatum({
@@ -256,6 +258,36 @@ export async function createBiconomySession(params: CreateBiconomySessionParams)
       valueLimit,
     }),
   ];
+
+  if (swapRouterAddress) {
+    const routerHex = swapRouterAddress as Hex;
+    leaves.push(
+      createABISessionDatum({
+        interval,
+        sessionKeyAddress: sessionKeyAddress as Hex,
+        contractAddress: token0Address as Hex,
+        functionSelector: 'approve(address,uint256)',
+        rules: [{ offset: 0, condition: 0, referenceValue: routerHex }],
+        valueLimit,
+      }),
+      createABISessionDatum({
+        interval,
+        sessionKeyAddress: sessionKeyAddress as Hex,
+        contractAddress: token1Address as Hex,
+        functionSelector: 'approve(address,uint256)',
+        rules: [{ offset: 0, condition: 0, referenceValue: routerHex }],
+        valueLimit,
+      }),
+      createABISessionDatum({
+        interval,
+        sessionKeyAddress: sessionKeyAddress as Hex,
+        contractAddress: routerHex,
+        functionSelector: 'exactInputSingle((address,address,uint24,address,uint256,uint256,uint256,uint160))',
+        rules: [],
+        valueLimit,
+      })
+    );
+  }
 
   const { wait } = await createBatchSession(smartAccount, exportableStorage as any, leaves, undefined);
 

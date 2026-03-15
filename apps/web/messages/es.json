@@ -10,6 +10,7 @@
     "title": "Firmar sesión",
     "description": "Firma una vez para autorizar al bot a ejecutar rebalanceos para tu wallet. La firma se almacena de forma segura y solo se usa en esta app.",
     "button": "Firmar sesión",
+    "checking": "Comprobando sesión…",
     "signing": "Firmando…",
     "forNetwork": "Firmar sesión para {name}",
     "chainDescription": "Firma una vez para autorizar al bot a ejecutar rebalanceos en esta red. La firma se almacena solo para esta cadena."
@@ -62,13 +63,25 @@
     "bps": "bps",
     "notAvailable": "no disponible"
   },
+  "paramsProportion": {
+    "targetRatio": "Proporción objetivo (por ticks y precio): {ratio} {stable}/{asset}",
+    "needSwap": "Intercambiar {amount} {tokenIn} → {tokenOut} para igualar la proporción.",
+    "proportionsOk": "Proporciones correctas. Puedes continuar.",
+    "swapButton": "Swap",
+    "noRouter": "Swap router no configurado para esta red. Configúralo para ajustar proporciones."
+  },
   "params": {
     "title": "Parámetros de estrategia",
     "rangePercent": "Rango %",
+    "tickRangeHalf": "N.º de ticks (±)",
+    "priceRange": "Rango de precio",
     "strategy": "Estrategia",
     "strategySimple": "Rebalanceo simple",
     "strategySwapMiddle": "Swap rango medio",
     "strategyAvoidIl": "Evitar IL",
+    "swapSharePercent": "Participación de swap en rebalance (%)",
+    "swapSharePercentHint": "Participación del balance unilateral a intercambiar por el otro token (0–100). Se usa al abrir con un token o en rebalance.",
+    "oneSidedHint": "Si solo tienes un token del par, en el siguiente paso puedes intercambiar parte por el otro token antes de añadir liquidez.",
     "avgAssetPriceOptional": "Precio medio del activo (opcional)",
     "optional": "opcional",
     "balance": "Saldo:",
@@ -80,6 +93,7 @@
     "title": "Confirmar estrategia",
     "pool": "Pool:",
     "range": "Rango:",
+    "tickRange": "Rango de ticks:",
     "currentPrice": "Precio actual:",
     "deposit": "Depósito:",
     "asset": "activo",
@@ -90,6 +104,7 @@
   "delegate": {
     "title": "Aprobar rebalanceo automático",
     "description": "Permite al bot rebalancear esta estrategia cuando el precio salga del rango. Firmas una sesión una vez en tu wallet; los datos se almacenan de forma segura y solo se usan para rebalanceo automático.",
+    "positionQueued": "La posición se está creando en segundo plano. Completa el paso siguiente para que el bot pueda gestionarla cuando se abra.",
     "signingSession": "Firmando sesión…",
     "saving": "Guardando…",
     "approveButton": "Aprobar rebalanceo automático",

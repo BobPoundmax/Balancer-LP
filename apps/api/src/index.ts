@@ -7,7 +7,6 @@ import {
   addClaimFeesJob,
   addClosePositionJob,
   addStrategyCheckJob,
-  waitForJobToFinish,
 } from './queues.js';
 import { STRATEGY_TYPES } from '@balancer-lp/shared';
 import {
@@ -122,7 +121,7 @@ server.get<{
   if (feeTier != null && !Number.isNaN(feeTier)) where.feeBps = feeTier;
   const pools = await prisma.pool.findMany({
     where: Object.keys(where).length ? where : undefined,
-    include: { network: { select: { chainId: true, name: true, nonfungiblePositionManagerAddress: true } } },
+    include: { network: { select: { chainId: true, name: true, nonfungiblePositionManagerAddress: true, swapRouterAddress: true } } },
     orderBy: [{ network: { chainId: 'asc' } }, { feeBps: 'asc' }],
   });
   return pools;
@@ -164,7 +163,7 @@ server.get<{ Querystring: { wallet: string } }>('/api/positions', async (req, re
       strategies: {
         where: { active: true },
         include: {
-          pool: { include: { network: { select: { chainId: true, name: true } } } },
+          pool: { include: { network: { select: { chainId: true, name: true, nonfungiblePositionManagerAddress: true, swapRouterAddress: true, rpcUrl: true } } } },
           positions: { orderBy: { createdAt: 'desc' }, take: 1 },
           snapshots: { orderBy: { createdAt: 'desc' }, take: 1 },
         },
@@ -232,11 +231,13 @@ server.get<{ Querystring: { wallet: string } }>('/api/positions', async (req, re
         poolId: s.poolId,
         pool: s.pool,
         rangePercent: Number(s.rangePercent),
+        tickRangeHalf: s.tickRangeHalf ?? null,
         strategyType: s.strategyType,
         avgAssetPrice: s.avgAssetPrice != null ? Number(s.avgAssetPrice) : null,
         swapShareBps: s.swapShareBps ?? null,
         active: s.active,
         latestPosition: pos ?? null,
+        currentPrice: currentPrice ?? null,
         createdAt: s.createdAt,
         metrics: {
           depositValue,
@@ -424,6 +425,24 @@ server.post<{
   }
 );
 
+/** POST /api/strategy/:strategyId/position — register a position after user has minted on-chain (MVP: manual mint from frontend). */
+server.post<{
+  Params: { strategyId: string };
+  Body: { tokenId: string; lowerTick: number; upperTick: number };
+}>('/api/strategy/:strategyId/position', async (req, reply) => {
+  const { strategyId } = req.params;
+  const { tokenId, lowerTick, upperTick } = req.body;
+  if (!tokenId || lowerTick == null || upperTick == null) {
+    return reply.status(400).send({ error: 'tokenId, lowerTick, upperTick are required' });
+  }
+  const strategy = await prisma.strategy.findUnique({ where: { id: strategyId } });
+  if (!strategy) return reply.status(404).send({ error: 'Strategy not found' });
+  const position = await prisma.position.create({
+    data: { strategyId, tokenId: String(tokenId), lowerTick, upperTick },
+  });
+  return reply.status(201).send({ position: { id: position.id, tokenId: position.tokenId, lowerTick: position.lowerTick, upperTick: position.upperTick } });
+});
+
 /** POST /api/strategy/create — create strategy for a specific Uniswap v3 pool.
  * For mid-range rebalance in the same pool, pass strategyType = "swap_middle".
  */
@@ -432,6 +451,8 @@ server.post<{
     walletAddress: string;
     poolId: string;
     rangePercent: number;
+    /** Half-width of tick range in steps (±N). When provided, used for tick-based range instead of rangePercent. */
+    tickRangeHalf?: number;
     strategyType: string;
     avgAssetPrice?: number;
     /** Optional: share of collected single-sided balance to swap on rebalance (0–10000 bps, default 5000). */
@@ -448,96 +469,95 @@ server.post<{
     preHandler: [optionalTelegramInitDataHook],
   },
   async (req, reply) => {
-  const {
-    walletAddress,
-    poolId,
-    rangePercent,
-    strategyType,
-    avgAssetPrice,
-    swapShareBps,
-    amount0Desired,
-    amount1Desired,
-  } = req.body;
-  if (!walletAddress || !poolId || rangePercent == null || !strategyType) {
-    return reply.status(400).send({
-      error: 'walletAddress, poolId, rangePercent, strategyType are required',
-    });
-  }
-  if (swapShareBps != null) {
-    if (!Number.isInteger(swapShareBps) || swapShareBps < 0 || swapShareBps > 10_000) {
-      return reply
-        .status(400)
-        .send({ error: 'swapShareBps must be an integer between 0 and 10000 (basis points)' });
-    }
-  }
-  if (!STRATEGY_TYPES.includes(strategyType as any)) {
-    return reply.status(400).send({ error: 'strategyType must be one of: simple, swap_middle, avoid_il' });
-  }
-  const pool = await prisma.pool.findUnique({ where: { id: poolId } });
-  if (!pool) return reply.status(404).send({ error: 'Pool not found' });
-
-  let wallet = await prisma.wallet.findFirst({
-    where: { address: { equals: walletAddress, mode: 'insensitive' } },
-  });
-  if (!wallet) {
-    wallet = await prisma.wallet.create({
-      data: { address: walletAddress },
-    });
-  }
-  if (req.telegramUser) {
-    const tid = String(req.telegramUser.id);
-    let user = await prisma.user.findUnique({ where: { telegramUserId: tid } });
-    if (!user) user = await prisma.user.create({ data: { telegramUserId: tid } });
-    if (wallet.userId !== user.id) {
-      await prisma.wallet.update({ where: { id: wallet.id }, data: { userId: user.id } });
-    }
-  }
-
-  const strategy = await prisma.strategy.create({
-    data: {
-      walletId: wallet.id,
+  try {
+    const {
+      walletAddress,
       poolId,
       rangePercent,
+      tickRangeHalf,
       strategyType,
-      avgAssetPrice: avgAssetPrice != null ? avgAssetPrice : undefined,
-      executionType: 'biconomy',
-      swapShareBps: swapShareBps != null ? swapShareBps : undefined,
-    },
-    include: { pool: { include: { network: true } } },
-  });
-
-  const job = await addMintFirstPositionJob(strategy.id, amount0Desired, amount1Desired);
-  const jobId = job.id ?? '';
-
-  // Wait for execution worker to create the position so the response is sent with position already created
-  const MINT_JOB_WAIT_MS = Number(process.env.MINT_JOB_WAIT_MS) || 90_000;
-  let positionCreated = false;
-  if (jobId && MINT_JOB_WAIT_MS > 0) {
-    try {
-      await waitForJobToFinish(jobId, MINT_JOB_WAIT_MS);
-      positionCreated = true;
-    } catch (err) {
-      server.log.warn({ err, strategyId: strategy.id, jobId }, 'Mint job did not finish in time or failed; job remains in queue for worker retry');
+      avgAssetPrice,
+      swapShareBps,
+      amount0Desired,
+      amount1Desired,
+    } = req.body;
+    if (!walletAddress || !poolId || !strategyType) {
+      return reply.status(400).send({
+        error: 'walletAddress, poolId, strategyType are required',
+      });
     }
-  }
+    if (rangePercent == null && (tickRangeHalf == null || tickRangeHalf < 1)) {
+      return reply.status(400).send({
+        error: 'Either rangePercent or tickRangeHalf (>= 1) is required',
+      });
+    }
+    if (swapShareBps != null) {
+      if (!Number.isInteger(swapShareBps) || swapShareBps < 0 || swapShareBps > 10_000) {
+        return reply
+          .status(400)
+          .send({ error: 'swapShareBps must be an integer between 0 and 10000 (basis points)' });
+      }
+    }
+    if (!STRATEGY_TYPES.includes(strategyType as any)) {
+      return reply.status(400).send({ error: 'strategyType must be one of: simple, swap_middle, avoid_il' });
+    }
+    const pool = await prisma.pool.findUnique({ where: { id: poolId } });
+    if (!pool) return reply.status(404).send({ error: 'Pool not found' });
 
-  return reply.status(201).send({
-    strategy: {
-      id: strategy.id,
-      poolId: strategy.poolId,
-      pool: strategy.pool,
-      rangePercent: Number(strategy.rangePercent),
-      strategyType: strategy.strategyType,
-      avgAssetPrice: strategy.avgAssetPrice != null ? Number(strategy.avgAssetPrice) : null,
-      swapShareBps: strategy.swapShareBps ?? null,
-      createdAt: strategy.createdAt,
-    },
-    jobId,
-    positionCreated,
-    message: positionCreated
-      ? 'Strategy created; position created'
-      : 'Strategy created; mint job enqueued (will retry in background)',
-  });
+    let wallet = await prisma.wallet.findFirst({
+      where: { address: { equals: walletAddress, mode: 'insensitive' } },
+    });
+    if (!wallet) {
+      wallet = await prisma.wallet.create({
+        data: { address: walletAddress },
+      });
+    }
+    if (req.telegramUser) {
+      const tid = String(req.telegramUser.id);
+      let user = await prisma.user.findUnique({ where: { telegramUserId: tid } });
+      if (!user) user = await prisma.user.create({ data: { telegramUserId: tid } });
+      if (wallet.userId !== user.id) {
+        await prisma.wallet.update({ where: { id: wallet.id }, data: { userId: user.id } });
+      }
+    }
+
+    const strategy = await prisma.strategy.create({
+      data: {
+        walletId: wallet.id,
+        poolId,
+        rangePercent: rangePercent ?? 1,
+        tickRangeHalf: tickRangeHalf != null && tickRangeHalf >= 1 ? tickRangeHalf : undefined,
+        strategyType,
+        avgAssetPrice: avgAssetPrice != null ? avgAssetPrice : undefined,
+        executionType: 'biconomy',
+        swapShareBps: swapShareBps != null ? swapShareBps : undefined,
+      },
+      include: { pool: { include: { network: true } } },
+    });
+
+    // Mint job is enqueued only after delegation (when user signs Biconomy session), so the worker has the session when it runs.
+    return reply.status(201).send({
+      strategy: {
+        id: strategy.id,
+        poolId: strategy.poolId,
+        pool: strategy.pool,
+        rangePercent: Number(strategy.rangePercent),
+        tickRangeHalf: strategy.tickRangeHalf ?? null,
+        strategyType: strategy.strategyType,
+        avgAssetPrice: strategy.avgAssetPrice != null ? Number(strategy.avgAssetPrice) : null,
+        swapShareBps: strategy.swapShareBps ?? null,
+        createdAt: strategy.createdAt,
+      },
+      jobId: null,
+      positionCreated: false,
+      message: 'Strategy created. Complete the delegation step (sign session) to open the position.',
+    });
+  } catch (err) {
+    req.log?.error?.(err);
+    return reply.status(500).send({
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
   }
 );
 
@@ -651,16 +671,19 @@ server.post<{
     signersData?: unknown;
     /** Smart account address (from Biconomy); worker uses this as "from" for userOps. */
     smartAccountAddress?: string;
+    /** Token amounts in wei for initial mint; required when delegating a strategy that has no position yet (mint job is enqueued after session is saved). */
+    amount0Desired?: string;
+    amount1Desired?: string;
   };
 }>(
   '/api/strategy/:strategyId/delegate',
   { preHandler: [optionalTelegramInitDataHook] },
   async (req, reply) => {
     const { strategyId } = req.params;
-    const { signedMessage, delegationPayload, sessionData, signersData, smartAccountAddress } = req.body;
+    const { signedMessage, delegationPayload, sessionData, signersData, smartAccountAddress, amount0Desired, amount1Desired } = req.body;
     const strategy = await prisma.strategy.findUnique({
       where: { id: strategyId },
-      include: { wallet: true },
+      include: { wallet: true, positions: { take: 1 } },
     });
     if (!strategy) return reply.status(404).send({ error: 'Strategy not found' });
     if (req.telegramUser) {
@@ -708,6 +731,12 @@ server.post<{
           );
         }
         server.log.info({ strategyId, walletId: strategy.walletId }, 'Biconomy session saved to DB and session storage path');
+
+        // Enqueue mint job only after session is saved, so the worker has the session when it runs.
+        if (strategy.positions.length === 0 && amount0Desired != null && amount1Desired != null) {
+          const job = await addMintFirstPositionJob(strategyId, amount0Desired, amount1Desired);
+          server.log.info({ strategyId, jobId: job.id }, 'Mint first position job enqueued after delegation');
+        }
       } catch (err) {
         server.log.error({ err, strategyId }, 'Failed to save Biconomy session');
         return reply.status(500).send({ error: 'Failed to save session data for execution worker' });

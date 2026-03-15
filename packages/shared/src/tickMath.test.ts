@@ -4,6 +4,8 @@ import {
   tickToPrice,
   alignTickLower,
   alignTickUpper,
+  getTicksFromTickCount,
+  getAmountsRatioForRange,
   rangeTicksFromPrice,
 } from './tickMath.js';
 import { Q } from './constants.js';
@@ -22,6 +24,42 @@ describe('tickMath', () => {
   it('priceToTick clamps non-positive prices to min tick', () => {
     expect(priceToTick(0)).toBe(-887272);
     expect(priceToTick(-1)).toBe(-887272);
+  });
+
+  it('getTicksFromTickCount returns symmetric range around current tick', () => {
+    const currentTick = 200100; // divisible by 60 so no alignment offset
+    const tickCountHalf = 3;
+    const tickSpacing = 60;
+
+    const { lowerTick, upperTick } = getTicksFromTickCount(
+      currentTick,
+      tickCountHalf,
+      tickSpacing
+    );
+
+    expect(lowerTick % tickSpacing).toBe(0);
+    expect(upperTick % tickSpacing).toBe(0);
+    expect(lowerTick).toBeLessThan(currentTick);
+    expect(upperTick).toBeGreaterThan(currentTick);
+    expect(lowerTick).toBe(currentTick - tickCountHalf * tickSpacing);
+    expect(upperTick).toBe(currentTick + tickCountHalf * tickSpacing);
+  });
+
+  it('getTicksFromTickCount aligns when offset would break spacing', () => {
+    const currentTick = 123;
+    const tickCountHalf = 2;
+    const tickSpacing = 60;
+
+    const { lowerTick, upperTick } = getTicksFromTickCount(
+      currentTick,
+      tickCountHalf,
+      tickSpacing
+    );
+
+    expect(lowerTick % tickSpacing).toBe(0);
+    expect(upperTick % tickSpacing).toBe(0);
+    expect(lowerTick).toBeLessThanOrEqual(currentTick - tickCountHalf * tickSpacing);
+    expect(upperTick).toBeGreaterThanOrEqual(currentTick + tickCountHalf * tickSpacing);
   });
 
   it('alignTickLower floors to spacing', () => {
@@ -80,6 +118,39 @@ describe('tickMath', () => {
     expect(upperPrice).toBeLessThanOrEqual(currentPrice * 1.01);
     expect(lowerPrice).toBeLessThan(currentPrice);
     expect(lowerPrice / currentPrice).toBeCloseTo(1 - rangePercent / 100, 2);
+  });
+
+  it('getAmountsRatioForRange returns positive ratio when price inside range', () => {
+    const price = 2000; // token1 per token0 (e.g. USDC per ETH)
+    const tickAtPrice = priceToTick(price); // ~76022
+    const tickLower = tickAtPrice - 60;
+    const tickUpper = tickAtPrice + 60;
+    const decimals0 = 18;
+    const decimals1 = 6;
+
+    const ratio = getAmountsRatioForRange(price, tickLower, tickUpper, decimals0, decimals1);
+
+    expect(ratio).toBeGreaterThan(0);
+    expect(ratio).toBeLessThan(Infinity);
+    expect(Number.isFinite(ratio)).toBe(true);
+  });
+
+  it('getAmountsRatioForRange returns 0 when price below range', () => {
+    const tickLower = 76000;
+    const tickUpper = 76200;
+    const priceLower = tickToPrice(tickLower);
+    const price = priceLower * 0.5;
+    const ratio = getAmountsRatioForRange(price, tickLower, tickUpper, 18, 6);
+    expect(ratio).toBe(0);
+  });
+
+  it('getAmountsRatioForRange returns Infinity when price above range', () => {
+    const tickLower = 76000;
+    const tickUpper = 76200;
+    const priceUpper = tickToPrice(tickUpper);
+    const price = priceUpper * 2;
+    const ratio = getAmountsRatioForRange(price, tickLower, tickUpper, 18, 6);
+    expect(ratio).toBe(Infinity);
   });
 });
 

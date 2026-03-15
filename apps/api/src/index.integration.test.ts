@@ -208,10 +208,9 @@ describe.skipIf(!hasIntegrationEnv)('API integration', () => {
         }
       });
 
-      it('returns 201 with strategy and jobId; creates Strategy and Wallet; job in queue', async () => {
+      it('returns 201 with strategy; creates Strategy and Wallet; mint job is enqueued only after delegate', async () => {
         const pool = await prisma.pool.findFirst();
         expect(pool).toBeTruthy();
-        process.env.MINT_JOB_WAIT_MS = '0'; // do not wait for worker in test
 
         const res = await server.inject({
           method: 'POST',
@@ -227,10 +226,11 @@ describe.skipIf(!hasIntegrationEnv)('API integration', () => {
         });
 
         expect(res.statusCode).toBe(201);
-        const body = res.json() as { strategy: { id: string }; jobId: string };
+        const body = res.json() as { strategy: { id: string }; jobId: string | null; positionCreated: boolean };
         expect(body.strategy).toBeDefined();
         expect(body.strategy.id).toBeDefined();
-        expect(body.jobId).toBeDefined();
+        expect(body.jobId).toBeNull();
+        expect(body.positionCreated).toBe(false);
         createdStrategyId = body.strategy.id;
 
         const strategy = await prisma.strategy.findUnique({
@@ -240,11 +240,6 @@ describe.skipIf(!hasIntegrationEnv)('API integration', () => {
         expect(strategy).toBeTruthy();
         expect(strategy!.wallet.address).toBe(testWallet);
         createdWalletId = strategy!.wallet.id;
-
-        const job = await lpQueue.getJob(body.jobId);
-        expect(job).toBeTruthy();
-        expect(job!.name).toBe('mint_first_position');
-        expect((job!.data as { strategyId: string }).strategyId).toBe(body.strategy.id);
       });
     });
 
@@ -398,6 +393,44 @@ describe.skipIf(!hasIntegrationEnv)('API integration', () => {
 
         expect(res.statusCode).toBe(200);
         expect((res.json() as { ok: boolean }).ok).toBe(true);
+
+        await prisma.strategy.delete({ where: { id: strategy.id } });
+        await prisma.wallet.delete({ where: { id: wallet.id } });
+      });
+
+      it('enqueues mint_first_position job when delegate is called with session and amounts', async () => {
+        const pool = await prisma.pool.findFirst();
+        const wallet = await prisma.wallet.create({
+          data: { address: '0x' + 'a'.repeat(40) },
+        });
+        const strategy = await prisma.strategy.create({
+          data: {
+            walletId: wallet.id,
+            poolId: pool!.id,
+            rangePercent: 10,
+            strategyType: 'simple',
+            executionType: 'biconomy',
+          },
+        });
+
+        const res = await server.inject({
+          method: 'POST',
+          url: `/api/strategy/${strategy.id}/delegate`,
+          payload: {
+            sessionData: { valid: true },
+            signersData: {},
+            smartAccountAddress: '0x24a089c54A49e7d7CEd14Ba85530762478f7a6A2',
+            amount0Desired: '1000000000000000000',
+            amount1Desired: '2000000000',
+          },
+        });
+
+        expect(res.statusCode).toBe(200);
+        const jobs = await lpQueue.getJobs(['waiting', 'active']);
+        const mintJob = jobs.find((j) => j.name === 'mint_first_position' && (j.data as { strategyId: string }).strategyId === strategy.id);
+        expect(mintJob).toBeDefined();
+        expect((mintJob!.data as { amount0Desired: string }).amount0Desired).toBe('1000000000000000000');
+        expect((mintJob!.data as { amount1Desired: string }).amount1Desired).toBe('2000000000');
 
         await prisma.strategy.delete({ where: { id: strategy.id } });
         await prisma.wallet.delete({ where: { id: wallet.id } });

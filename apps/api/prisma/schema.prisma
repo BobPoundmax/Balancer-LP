@@ -105,7 +105,8 @@ model Strategy {
   poolId          String
   pool            Pool      @relation(fields: [poolId], references: [id], onDelete: Restrict)
   poolVersion     String?   @default("v3") // "v2" | "v3" | "v4"; only v3 supported by workers for now
-  rangePercent    Decimal   @db.Decimal(10, 4) // λ in percent
+  rangePercent    Decimal   @db.Decimal(10, 4) // λ in percent (legacy; use tickRangeHalf when set)
+  tickRangeHalf   Int?      // half-width of range in tick steps (±N); when set, ticks = getTicksFromTickCount(currentTick, tickRangeHalf, tickSpacing)
   strategyType    String    // "simple" | "swap_middle" | "avoid_il"
   swapShareBps    Int?      // optional: share of collected single-sided balance to swap on rebalance (0–10000 bps, default 5000 = 50%)
   avgAssetPrice   Decimal?  @db.Decimal(78, 18)

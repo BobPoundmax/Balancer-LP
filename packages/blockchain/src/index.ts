@@ -26,6 +26,9 @@ export { NONFUNGIBLE_POSITION_MANAGER_ABI } from './abis/nonfungible-position-ma
 export {
   encodeExactInputSingle,
   encodeExactInput,
+  MIN_SQRT_RATIO,
+  MAX_SQRT_RATIO,
+  getSqrtPriceLimitForSwap,
 } from './swap-router.js';
 export type { ExactInputSingleParams } from './swap-router.js';
 export { SWAP_ROUTER_ABI } from './abis/swap-router.js';

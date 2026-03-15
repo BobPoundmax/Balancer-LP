@@ -13,7 +13,8 @@ import { Worker, Job } from 'bullmq';
 import { JsonRpcProvider } from 'ethers';
 import { PrismaClient } from 'api/prisma';
 import { createBiconomyOrStubProvider } from './BiconomyExecutionProvider.js';
-import { encodeApprove, encodeExactInputSingle } from '@balancer-lp/blockchain';
+import { encodeApprove, encodeExactInputSingle, getSqrtPriceLimitForSwap } from '@balancer-lp/blockchain';
+import { getTicksFromTickCount } from '@balancer-lp/shared';
 import {
   getPosition,
   buildDecreaseLiquidityCalldata,
@@ -84,6 +85,12 @@ export async function processMintFirstPosition(job: Job, strategyId: string): Pr
   const pool = strategy.pool;
   const network = pool.network;
   const recipient = strategy.wallet.smartAccountAddress ?? strategy.wallet.address;
+  const sessionFromDb = await getSessionFromDb(recipient, network.chainId);
+  if (!sessionFromDb?.sessionData && !sessionFromDb?.signersData) {
+    console.warn(
+      `[ExecutionWorker] mint_first_position strategy=${strategyId}: no Biconomy session in DB for account ${recipient} chainId=${network.chainId}. Complete the "Approve automated rebalancing" step in the Mini App (sign session) for this strategy so the session is saved.`
+    );
+  }
 
   const priceRow = await prisma.poolPrice.findUnique({
     where: { chainId_poolAddress: { chainId: network.chainId, poolAddress: pool.poolAddress } },
@@ -93,19 +100,98 @@ export async function processMintFirstPosition(job: Job, strategyId: string): Pr
     return;
   }
   const currentPrice = Number(priceRow.price);
-  const { lowerTick, upperTick } = computeNewTicks(
-    currentPrice,
-    Number(strategy.rangePercent),
-    pool.tickSpacing,
-    strategy.strategyType
-  );
+  const currentTick = priceRow.tick;
+  const tickRangeHalf = strategy.tickRangeHalf ?? null;
+  const { lowerTick, upperTick } =
+    tickRangeHalf != null && currentTick != null
+      ? getTicksFromTickCount(currentTick, tickRangeHalf, pool.tickSpacing)
+      : computeNewTicks(
+          currentPrice,
+          Number(strategy.rangePercent),
+          pool.tickSpacing,
+          strategy.strategyType
+        );
   const deadline = Math.floor(Date.now() / 1000) + 1200;
-  const amount0Desired = BigInt((job.data as { amount0Desired?: string }).amount0Desired ?? '0');
-  const amount1Desired = BigInt((job.data as { amount1Desired?: string }).amount1Desired ?? '0');
+  let amount0Desired = BigInt((job.data as { amount0Desired?: string }).amount0Desired ?? '0');
+  let amount1Desired = BigInt((job.data as { amount1Desired?: string }).amount1Desired ?? '0');
   if (amount0Desired === 0n && amount1Desired === 0n) {
     console.log(`[ExecutionWorker] mint_first_position strategy=${strategyId}: amount0Desired/amount1Desired required in job data, skipping submit`);
     return;
   }
+
+  const provider = new JsonRpcProvider(network.rpcUrl);
+  const oneSidedBalance = amount0Desired === 0n || amount1Desired === 0n;
+  const shouldSwapBeforeMint =
+    pool.network.swapRouterAddress &&
+    (strategy.strategyType === 'swap_middle' || (oneSidedBalance && (strategy.strategyType === 'simple' || strategy.strategyType === 'avoid_il')));
+  // Optional swap before first mint: for swap_middle always consider swap; for simple/avoid_il only when one-sided (so we can convert one token to the other).
+  if (shouldSwapBeforeMint) {
+    const router = pool.network.swapRouterAddress;
+    const swapShareBps = strategy.swapShareBps ?? 5000;
+    const swapShare = BigInt(swapShareBps);
+    const BPS_DENOMINATOR = 10_000n;
+    try {
+      const value0InToken1Wei = (amount0Desired * BigInt(Math.round(currentPrice * 1e6))) / 10n ** 18n;
+      const swapToken0ForToken1 = value0InToken1Wei > amount1Desired;
+      const amountIn = swapToken0ForToken1
+        ? (amount0Desired * swapShare) / BPS_DENOMINATOR
+        : (amount1Desired * swapShare) / BPS_DENOMINATOR;
+      if (amountIn > 0n) {
+        const approveData = encodeApprove(router, amountIn);
+        const tokenToApprove = swapToken0ForToken1 ? pool.token0Address : pool.token1Address;
+        const { txHash: approveTx } = await executionProvider.submitTransaction({
+          chainId: network.chainId,
+          to: tokenToApprove,
+          data: approveData,
+          from: recipient,
+        });
+        await provider.waitForTransaction(approveTx);
+        const swapData = swapToken0ForToken1
+          ? encodeExactInputSingle({
+              tokenIn: pool.token0Address,
+              tokenOut: pool.token1Address,
+              fee: pool.feeBps,
+              recipient,
+              deadline,
+              amountIn,
+              amountOutMinimum: 0n,
+              sqrtPriceLimitX96: getSqrtPriceLimitForSwap(true),
+            }, { routerAddress: router })
+          : encodeExactInputSingle({
+              tokenIn: pool.token1Address,
+              tokenOut: pool.token0Address,
+              fee: pool.feeBps,
+              recipient,
+              deadline,
+              amountIn,
+              amountOutMinimum: 0n,
+              sqrtPriceLimitX96: getSqrtPriceLimitForSwap(false),
+            }, { routerAddress: router });
+        const { txHash: swapTx } = await executionProvider.submitTransaction({
+          chainId: network.chainId,
+          to: router,
+          data: swapData,
+          from: recipient,
+        });
+        await provider.waitForTransaction(swapTx);
+        const balancesAfter = await getTokenBalances(
+          provider,
+          pool.token0Address,
+          pool.token1Address,
+          recipient
+        );
+        amount0Desired = balancesAfter.balance0;
+        amount1Desired = balancesAfter.balance1;
+      }
+    } catch (err) {
+      console.error(
+        `[ExecutionWorker] mint_first_position swap before mint failed strategy=${strategyId}:`,
+        err
+      );
+      // Continue without swap: use original amounts.
+    }
+  }
+
   const ctx: RebalanceContext = {
     chainId: network.chainId,
     npmAddress: network.nonfungiblePositionManagerAddress,
@@ -146,7 +232,6 @@ export async function processMintFirstPosition(job: Job, strategyId: string): Pr
     txHash = result.txHash;
   }
 
-  const provider = new JsonRpcProvider(network.rpcUrl);
   const receipt = await provider.waitForTransaction(txHash);
   if (!receipt) throw new Error(`Mint tx ${txHash} not mined`);
   const newTokenId = parseMintTokenIdFromReceipt(receipt, network.nonfungiblePositionManagerAddress);
@@ -189,7 +274,12 @@ async function processRebalance(
       },
     },
   });
-  if (!position) throw new Error(`Position not found: ${positionId}`);
+  if (!position) {
+    console.warn(
+      `[ExecutionWorker] rebalance skipped: position ${positionId} not found in DB (may have been deleted or never created). Completing job without retry.`
+    );
+    return;
+  }
 
   const { strategy } = position;
   const pool = strategy.pool;
@@ -198,6 +288,12 @@ async function processRebalance(
   const npmAddress = network.nonfungiblePositionManagerAddress;
   const recipient = strategy.wallet.smartAccountAddress ?? strategy.wallet.address;
   const tokenId = BigInt(position.tokenId);
+
+  const sessionFromDb = await getSessionFromDb(recipient, chainId);
+  const hasSession = !!(sessionFromDb?.sessionData || sessionFromDb?.signersData);
+  console.log(
+    `[ExecutionWorker] rebalance start strategyId=${strategyId} positionId=${positionId} chainId=${chainId} recipient=${recipient} hasSession=${hasSession}`
+  );
 
   const rebalanceJob = await prisma.rebalanceJob.findFirst({
     where: { strategyId, positionId, status: 'pending' },
@@ -247,6 +343,7 @@ async function processRebalance(
   });
   let receipt = await provider.waitForTransaction(decreaseTxHash);
   if (!receipt) throw new Error(`decreaseLiquidity tx ${decreaseTxHash} not mined`);
+  console.log(`[ExecutionWorker] rebalance strategyId=${strategyId} step=decreaseLiquidity tx=${decreaseTxHash}`);
 
   // 2. collect
   const collectData = buildCollectCalldata(tokenId, recipient);
@@ -258,6 +355,7 @@ async function processRebalance(
   });
   receipt = await provider.waitForTransaction(collectTxHash);
   if (!receipt) throw new Error(`collect tx ${collectTxHash} not mined`);
+  console.log(`[ExecutionWorker] rebalance strategyId=${strategyId} step=collect tx=${collectTxHash}`);
 
   let amount0: bigint;
   let amount1: bigint;
@@ -282,6 +380,7 @@ async function processRebalance(
 
   // Optional swap step for swap_middle: привести объём к более симметричному вокруг текущей цены.
   if (strategy.strategyType === 'swap_middle' && pool.network.swapRouterAddress) {
+    console.log(`[ExecutionWorker] rebalance strategyId=${strategyId} step=swap (swap_middle) amount0=${amount0} amount1=${amount1}`);
     const router = pool.network.swapRouterAddress;
     const swapShareBps = strategy.swapShareBps ?? 5000; // default 50% if not configured
     const swapShare = BigInt(swapShareBps);
@@ -308,8 +407,8 @@ async function processRebalance(
             deadline,
             amountIn,
             amountOutMinimum: 0n,
-            sqrtPriceLimitX96: 0n,
-          });
+            sqrtPriceLimitX96: getSqrtPriceLimitForSwap(true),
+          }, { routerAddress: router });
           const { txHash: swapTx } = await executionProvider.submitTransaction({
             chainId,
             to: router,
@@ -325,6 +424,7 @@ async function processRebalance(
           );
           amount0 = balancesAfter.balance0;
           amount1 = balancesAfter.balance1;
+          console.log(`[ExecutionWorker] rebalance strategyId=${strategyId} step=swap done tx=${swapTx}`);
         }
       } else if (amount1 > 0n && amount0 === 0n) {
         const amountIn = (amount1 * swapShare) / BPS_DENOMINATOR;
@@ -346,8 +446,8 @@ async function processRebalance(
             deadline,
             amountIn,
             amountOutMinimum: 0n,
-            sqrtPriceLimitX96: 0n,
-          });
+            sqrtPriceLimitX96: getSqrtPriceLimitForSwap(false),
+          }, { routerAddress: router });
           const { txHash: swapTx } = await executionProvider.submitTransaction({
             chainId,
             to: router,
@@ -363,6 +463,7 @@ async function processRebalance(
           );
           amount0 = balancesAfter.balance0;
           amount1 = balancesAfter.balance1;
+          console.log(`[ExecutionWorker] rebalance strategyId=${strategyId} step=swap done tx=${swapTx}`);
         }
       }
     } catch (err) {
@@ -375,15 +476,21 @@ async function processRebalance(
   }
 
   const side = classifyHoldingSide(amount0, amount1, pool.token0Symbol, pool.token1Symbol);
-  const { lowerTick, upperTick } = computeNewTicksForRebalance(
-    currentPrice,
-    Number(strategy.rangePercent),
-    pool.tickSpacing,
-    strategy.strategyType,
-    side
-  );
+  const currentTick = priceRow.tick;
+  const tickRangeHalf = strategy.tickRangeHalf ?? null;
+  const { lowerTick, upperTick } =
+    tickRangeHalf != null && currentTick != null
+      ? getTicksFromTickCount(currentTick, tickRangeHalf, pool.tickSpacing)
+      : computeNewTicksForRebalance(
+          currentPrice,
+          Number(strategy.rangePercent),
+          pool.tickSpacing,
+          strategy.strategyType,
+          side
+        );
 
   // 3. mint new position
+  console.log(`[ExecutionWorker] rebalance strategyId=${strategyId} step=mint lowerTick=${lowerTick} upperTick=${upperTick}`);
   const mintData = buildMintCalldata(ctx, lowerTick, upperTick, amount0, amount1, deadline);
   const { txHash: mintTxHash } = await executionProvider.submitTransaction({
     chainId,
@@ -393,6 +500,7 @@ async function processRebalance(
   });
   receipt = await provider.waitForTransaction(mintTxHash);
   if (!receipt) throw new Error(`mint tx ${mintTxHash} not mined`);
+  console.log(`[ExecutionWorker] rebalance strategyId=${strategyId} step=mint tx=${mintTxHash}`);
 
   const newTokenId = parseMintTokenIdFromReceipt(receipt, npmAddress);
   if (newTokenId === null) throw new Error(`Could not parse mint tokenId from tx ${mintTxHash}`);
