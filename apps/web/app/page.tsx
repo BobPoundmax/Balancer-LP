@@ -1,17 +1,17 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useAccount, useBalance, useConnect, useDisconnect, useReadContract, useSignMessage, useSendTransaction, useWaitForTransactionReceipt, useWalletClient, useSwitchChain, usePublicClient } from 'wagmi';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { parseUnits, formatUnits, type Chain } from 'viem';
+import { parseUnits, formatUnits, type Chain, type WalletClient } from 'viem';
 import {
   API_BASE,
   getHealth,
   getNetworks,
   getPools,
   getPoolPrice,
-  getPositions,
+  getOpenPositions,
   getWalletSession,
   saveWalletSession,
   createStrategy,
@@ -22,6 +22,7 @@ import {
   claimFees,
   closePosition,
   stopTrackingStrategy,
+  enableTracking,
 } from '../lib/api';
 import { ERC20_BALANCE_ABI } from '../lib/abis';
 import { createBiconomySession } from '../lib/biconomySession';
@@ -165,6 +166,7 @@ type StrategyItem = {
   rangePercent: number;
   tickRangeHalf?: number | null;
   strategyType: string;
+  swapShareBps?: number | null;
   currentPrice?: number | null;
   latestPosition?: { id: string; tokenId: string };
   metrics?: {
@@ -176,6 +178,42 @@ type StrategyItem = {
     pureIl: number | null;
     netVsHold: number | null;
   };
+};
+
+type OpenPositionItem = {
+  trackingState: 'tracked' | 'untracked';
+  chainId: number;
+  tokenId: string;
+  lowerTick: number;
+  upperTick: number;
+  currentPrice: number | null;
+  lowerPrice: number;
+  upperPrice: number;
+  estimatedPositionValue: number | null;
+  estimatedFeesValue: number | null;
+  pool: {
+    id: string;
+    poolAddress: string;
+    token0Address: string;
+    token1Address: string;
+    token0Symbol: string;
+    token1Symbol: string;
+    feeBps: number;
+    tickSpacing: number;
+    network: {
+      chainId: number;
+      name: string;
+      nonfungiblePositionManagerAddress: string;
+      swapRouterAddress?: string | null;
+    };
+  };
+  strategy: StrategyItem | null;
+};
+
+type OpenPositionsResponse = {
+  tracked: OpenPositionItem[];
+  untracked: OpenPositionItem[];
+  total: number;
 };
 
 function PositionCard({
@@ -304,9 +342,98 @@ function PositionCard({
   );
 }
 
+function UntrackedPositionCard({
+  position,
+  walletAddress,
+  walletClient,
+  switchChainAsync,
+  onSuccess,
+}: {
+  position: OpenPositionItem;
+  walletAddress?: string;
+  walletClient?: WalletClient;
+  switchChainAsync: ReturnType<typeof useSwitchChain>['switchChainAsync'];
+  onSuccess: () => void;
+}) {
+  const t = useTranslations('openPositionsGroups');
+  const enableTrackingMutation = useMutation({
+    mutationFn: async () => {
+      if (!walletAddress || !walletClient) {
+        throw new Error(t('walletRequired'));
+      }
+      const chainId = position.chainId;
+      const chain = getViemChain(chainId);
+      if (switchChainAsync) await switchChainAsync({ chainId });
+      const session = await createBiconomySession({
+        chainId,
+        chain,
+        walletClient,
+        npmAddress: position.pool.network.nonfungiblePositionManagerAddress,
+        token0Address: position.pool.token0Address,
+        token1Address: position.pool.token1Address,
+        swapRouterAddress: position.pool.network.swapRouterAddress ?? undefined,
+      });
+      return enableTracking({
+        walletAddress,
+        chainId: position.chainId,
+        tokenId: position.tokenId,
+        strategyType: position.strategy?.strategyType ?? 'swap_middle',
+        rangePercent: position.strategy?.rangePercent ?? 1,
+        tickRangeHalf: position.strategy?.tickRangeHalf ?? 3,
+        swapShareBps: position.strategy?.swapShareBps ?? 5000,
+        sessionData: session.sessionData,
+        signersData: session.signersData,
+        smartAccountAddress: session.smartAccountAddress,
+      });
+    },
+    onSuccess,
+  });
+  const fmt = (value: number | null | undefined, digits = 4) =>
+    value == null || Number.isNaN(value) ? '—' : Number(value).toLocaleString(undefined, { maximumFractionDigits: digits });
+
+  return (
+    <div className="positionCard">
+      <div className="positionCardHeader">
+        <p>
+          <strong>
+            {position.pool.token0Symbol}/{position.pool.token1Symbol}
+          </strong>{' '}
+          <span className="textMuted">— #{position.tokenId}</span>
+        </p>
+        <label className="trackingSwitch">
+          <input
+            type="checkbox"
+            checked={enableTrackingMutation.isSuccess}
+            onChange={() => enableTrackingMutation.mutate()}
+            disabled={enableTrackingMutation.isPending || enableTrackingMutation.isSuccess}
+            aria-label={t('enableTracking')}
+          />
+          <span>{enableTrackingMutation.isPending ? t('enabling') : t('enableTracking')}</span>
+        </label>
+      </div>
+      <p className="textMuted">{t('network')}: {position.pool.network.name} ({position.chainId})</p>
+      <p className="textMuted">{t('tokenId')}: {position.tokenId}</p>
+      <p className="textMuted">{t('priceRange')}: {fmt(position.lowerPrice, 6)} / {fmt(position.upperPrice, 6)}</p>
+      <p className="textMuted">{t('currentPrice')}: {fmt(position.currentPrice, 6)}</p>
+      <p className="textMuted">{t('positionValue')}: {fmt(position.estimatedPositionValue, 2)}</p>
+      <p className="textMuted">{t('accruedFees')}: {fmt(position.estimatedFeesValue, 2)}</p>
+      {enableTrackingMutation.isError && (
+        <p className="textError">
+          {enableTrackingMutation.error instanceof Error ? enableTrackingMutation.error.message : t('enableFailed')}
+        </p>
+      )}
+      {enableTrackingMutation.isSuccess && (
+        <p className="textMuted">{t('enabledSuccess')}</p>
+      )}
+    </div>
+  );
+}
+
 export default function Home() {
   const t = useTranslations();
+  const tOpenPositions = useTranslations('openPositionsGroups');
   const tActions = useTranslations('actions');
+  const [isHydrated, setIsHydrated] = useState(false);
   const [step, setStep] = useState<Step>('connect');
   const [selectedChainId, setSelectedChainId] = useState<number | null>(null);
   const [selectedPairLabel, setSelectedPairLabel] = useState<string>('');
@@ -343,6 +470,10 @@ export default function Home() {
   const [rebalancingStrategy, setRebalancingStrategy] = useState<StrategyItem | null>(null);
   const [rebalanceStatus, setRebalanceStatus] = useState('');
 
+  useEffect(() => {
+    setIsHydrated(true);
+  }, []);
+
   const healthQuery = useQuery({
     queryKey: ['health'],
     queryFn: getHealth,
@@ -377,11 +508,17 @@ export default function Home() {
       ),
     enabled: !!selectedPool?.poolAddress && (step === 'confirm' || step === 'params' || step === 'doSwap' || step === 'mintPosition'),
   });
-  const { data: positions = [] } = useQuery({
-    queryKey: ['positions', address],
-    queryFn: () => getPositions(address!),
+  const {
+    data: openPositionsData,
+    refetch: refetchOpenPositions,
+    isFetching: openPositionsFetching,
+  } = useQuery<OpenPositionsResponse>({
+    queryKey: ['openPositions', address],
+    queryFn: () => getOpenPositions(address!),
     enabled: !!address && step === 'connect',
   });
+  const trackedPositions = openPositionsData?.tracked ?? [];
+  const untrackedPositions = openPositionsData?.untracked ?? [];
   const {
     data: walletSession,
     refetch: refetchWalletSession,
@@ -493,7 +630,7 @@ export default function Home() {
   const delegateMutation = useMutation({
     mutationFn: (payload?: DelegatePayload) => delegateStrategy(createdStrategyId!, payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['positions', address] });
+      queryClient.invalidateQueries({ queryKey: ['openPositions', address] });
       setStep('connect');
     },
   });
@@ -637,6 +774,17 @@ export default function Home() {
   };
 
   if (step === 'connect') {
+    if (!isHydrated) {
+      return (
+        <main className="app">
+          <h1>{t('app.title')}</h1>
+          <p className="textMuted">{t('app.subtitle')}</p>
+          <div className="card" style={{ marginTop: 24 }}>
+            <p className="textMuted" style={{ marginBottom: 16 }}>{t('connect.prompt')}</p>
+          </div>
+        </main>
+      );
+    }
     return (
       <main className="app">
         <h1>{t('app.title')}</h1>
@@ -734,23 +882,69 @@ export default function Home() {
               </button>
             </div>
             <section className="openPositionsSection">
-              <h2>{t('openPositions')}</h2>
-              {positions.length === 0 ? (
+              <div className="openPositionsHeader">
+                <h2>{t('openPositions')}</h2>
+                <button
+                  type="button"
+                  className="btn btnSecondary"
+                  onClick={() => refetchOpenPositions()}
+                  disabled={openPositionsFetching}
+                >
+                  {openPositionsFetching ? tOpenPositions('refreshing') : tOpenPositions('refresh')}
+                </button>
+              </div>
+              {trackedPositions.length === 0 && untrackedPositions.length === 0 ? (
                 <div className="card">
                   <p className="textMuted">{t('noPositions')}</p>
                 </div>
               ) : (
-                <ul className="cardList">
-                  {positions.map((s: StrategyItem) => (
-                    <li key={s.id}>
-                      <PositionCard
-                        strategy={s}
-                        onSuccess={() => queryClient.invalidateQueries({ queryKey: ['positions', address] })}
-                        onManualRebalance={handleManualRebalance}
-                      />
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <div className="positionsGroup">
+                    <h3>{tOpenPositions('trackedTitle')}</h3>
+                    {trackedPositions.length === 0 ? (
+                      <div className="card">
+                        <p className="textMuted">{tOpenPositions('trackedEmpty')}</p>
+                      </div>
+                    ) : (
+                      <ul className="cardList">
+                        {trackedPositions
+                          .filter((item) => !!item.strategy)
+                          .map((item) => (
+                            <li key={`${item.chainId}-${item.tokenId}`}>
+                              <PositionCard
+                                strategy={item.strategy as StrategyItem}
+                                onSuccess={() => queryClient.invalidateQueries({ queryKey: ['openPositions', address] })}
+                                onManualRebalance={handleManualRebalance}
+                              />
+                            </li>
+                          ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div className="positionsGroup">
+                    <h3>{tOpenPositions('untrackedTitle')}</h3>
+                    {untrackedPositions.length === 0 ? (
+                      <div className="card">
+                        <p className="textMuted">{tOpenPositions('untrackedEmpty')}</p>
+                      </div>
+                    ) : (
+                      <ul className="cardList">
+                        {untrackedPositions.map((item) => (
+                          <li key={`${item.chainId}-${item.tokenId}`}>
+                            <UntrackedPositionCard
+                              position={item}
+                              walletAddress={address}
+                              walletClient={walletClient}
+                              switchChainAsync={switchChainAsync}
+                              onSuccess={() => queryClient.invalidateQueries({ queryKey: ['openPositions', address] })}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </>
               )}
             </section>
           </>
@@ -1524,7 +1718,7 @@ export default function Home() {
       const tokenId = parseMintTokenIdFromReceipt(receipt.logs, npmAddress);
       if (!tokenId) throw new Error('Could not read new position tokenId from mint tx');
       await registerPosition(strategyId, { tokenId, lowerTick, upperTick });
-      queryClient.invalidateQueries({ queryKey: ['positions', address] });
+      queryClient.invalidateQueries({ queryKey: ['openPositions', address] });
       setStep('connect');
     } catch (err) {
       setMintError(err instanceof Error ? err.message : String(err));
@@ -1685,7 +1879,7 @@ export default function Home() {
     }
   };
 
-  const handleManualRebalance = async (strategy: StrategyItem) => {
+  async function handleManualRebalance(strategy: StrategyItem) {
     const pool = strategy.pool;
     const pos = strategy.latestPosition;
     if (!address || !pool?.network?.nonfungiblePositionManagerAddress || !pos || !publicClient || !sendTransactionAsync) return;
@@ -1788,13 +1982,13 @@ export default function Home() {
       const newTokenId = parseMintTokenIdFromReceipt(mintReceipt.logs, npmAddress);
       if (!newTokenId) throw new Error('Could not read new position tokenId');
       await registerPosition(strategy.id, { tokenId: newTokenId, lowerTick, upperTick });
-      queryClient.invalidateQueries({ queryKey: ['positions', address] });
+      queryClient.invalidateQueries({ queryKey: ['openPositions', address] });
       setRebalanceStatus('Done');
       setRebalancingStrategy(null);
     } catch (err) {
       setRebalanceStatus(err instanceof Error ? err.message : String(err));
     }
-  };
+  }
 
   const handleDelegateClick = async () => {
     if (!createdStrategyId) return;
@@ -1998,7 +2192,7 @@ export default function Home() {
           <button
             type="button"
             className="btn btnSecondary"
-            onClick={() => { queryClient.invalidateQueries({ queryKey: ['positions', address] }); setStep('connect'); }}
+            onClick={() => { queryClient.invalidateQueries({ queryKey: ['openPositions', address] }); setStep('connect'); }}
           >
             {t('delegate.skipViewPositions')}
           </button>

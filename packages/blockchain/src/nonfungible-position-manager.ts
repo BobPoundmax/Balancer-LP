@@ -19,6 +19,46 @@ export interface PositionInfo {
 const NPM_INTERFACE = new Interface(NONFUNGIBLE_POSITION_MANAGER_ABI as unknown as string[]);
 
 /**
+ * Returns how many Uniswap V3 position NFTs `owner` has.
+ */
+export async function getOwnerPositionCount(
+  provider: Provider,
+  npmAddress: string,
+  owner: string
+): Promise<number> {
+  try {
+    const npm = new Contract(npmAddress, NONFUNGIBLE_POSITION_MANAGER_ABI, provider);
+    const count = await npm.balanceOf(owner);
+    return Number(count);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Returns all position tokenIds owned by `owner` using ERC721Enumerable.
+ */
+export async function getOwnerPositionTokenIds(
+  provider: Provider,
+  npmAddress: string,
+  owner: string
+): Promise<bigint[]> {
+  const count = await getOwnerPositionCount(provider, npmAddress, owner);
+  if (count <= 0) return [];
+  const npm = new Contract(npmAddress, NONFUNGIBLE_POSITION_MANAGER_ABI, provider);
+  const tokenIds: bigint[] = [];
+  for (let i = 0; i < count; i += 1) {
+    try {
+      const tokenId = await npm.tokenOfOwnerByIndex(owner, i);
+      tokenIds.push(BigInt(tokenId));
+    } catch {
+      // Skip broken index and continue scanning remaining NFTs.
+    }
+  }
+  return tokenIds;
+}
+
+/**
  * Fetches position details by token id from NonfungiblePositionManager.positions(tokenId).
  */
 export async function getPosition(

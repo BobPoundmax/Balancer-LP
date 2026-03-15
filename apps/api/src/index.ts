@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import {
   addMintFirstPositionJob,
   addRebalanceJob,
@@ -8,7 +8,9 @@ import {
   addClosePositionJob,
   addStrategyCheckJob,
 } from './queues.js';
-import { STRATEGY_TYPES } from '@balancer-lp/shared';
+import { STRATEGY_TYPES, tickToPrice } from '@balancer-lp/shared';
+import { getOwnerPositionTokenIds, getPosition } from '@balancer-lp/blockchain';
+import { Contract, JsonRpcProvider, VoidSigner } from 'ethers';
 import {
   verifyTelegramInitData,
   parseTelegramUserFromInitData,
@@ -49,6 +51,395 @@ async function optionalTelegramInitDataHook(req: any, reply: any) {
     throw new InvalidTelegramInitDataError();
   }
   req.telegramUser = parseTelegramUserFromInitData(initData) ?? null;
+}
+
+type StrategyListItem = {
+  id: string;
+  poolId: string;
+  pool: any;
+  rangePercent: number;
+  tickRangeHalf: number | null;
+  strategyType: string;
+  avgAssetPrice: number | null;
+  swapShareBps: number | null;
+  active: boolean;
+  latestPosition: any | null;
+  currentPrice: number | null;
+  createdAt: Date;
+  metrics: {
+    depositValue: number | null;
+    positionValue: number | null;
+    fees: number | null;
+    strategyPnl: number | null;
+    holdBenchmark: number | null;
+    pureIl: number | null;
+    netVsHold: number | null;
+  };
+};
+
+type SupportedOpenPosition = {
+  chainId: number;
+  tokenId: string;
+  lowerTick: number;
+  upperTick: number;
+  fee: number;
+  currentPrice: number | null;
+  lowerPrice: number;
+  upperPrice: number;
+  estimatedPositionValue: number | null;
+  estimatedFeesValue: number | null;
+  pool: {
+    id: string;
+    poolAddress: string;
+    token0Address: string;
+    token1Address: string;
+    token0Symbol: string;
+    token1Symbol: string;
+    feeBps: number;
+    tickSpacing: number;
+    network: {
+      chainId: number;
+      name: string;
+      rpcUrl: string;
+      nonfungiblePositionManagerAddress: string;
+      swapRouterAddress: string | null;
+    };
+  };
+};
+
+const ERC20_DECIMALS_ABI = ['function decimals() view returns (uint8)'] as const;
+const MAX_UINT128 = (BigInt(1) << BigInt(128)) - BigInt(1);
+const FALLBACK_DECIMALS_BY_SYMBOL: Record<string, number> = {
+  USDC: 6,
+  USDT: 6,
+  WETH: 18,
+  ETH: 18,
+  WBTC: 8,
+};
+
+function getFallbackTokenDecimals(symbol?: string): number | null {
+  if (!symbol) return null;
+  return FALLBACK_DECIMALS_BY_SYMBOL[symbol.toUpperCase()] ?? null;
+}
+
+function toPoolKey(chainId: number, token0: string, token1: string, fee: number): string {
+  return `${chainId}:${token0.toLowerCase()}:${token1.toLowerCase()}:${fee}`;
+}
+
+function toJsonInput(value: unknown): Prisma.InputJsonValue {
+  const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+  return parsed as Prisma.InputJsonValue;
+}
+
+async function getWalletStrategiesMapped(walletAddress: string, includeInactive: boolean): Promise<StrategyListItem[]> {
+  const wallet = await prisma.wallet.findFirst({
+    where: { address: { equals: walletAddress, mode: 'insensitive' } },
+    include: {
+      strategies: {
+        where: includeInactive ? undefined : { active: true },
+        include: {
+          pool: { include: { network: { select: { chainId: true, name: true, nonfungiblePositionManagerAddress: true, swapRouterAddress: true, rpcUrl: true } } } },
+          positions: { orderBy: { createdAt: 'desc' }, take: 1 },
+          snapshots: { orderBy: { createdAt: 'desc' }, take: 1 },
+        },
+        orderBy: { createdAt: 'desc' },
+      },
+    },
+  });
+  if (!wallet) return [];
+
+  const poolKeys = wallet.strategies.map((s) => ({
+    chainId: s.pool.network.chainId,
+    poolAddress: s.pool.poolAddress,
+  }));
+  const uniqueKeys = Array.from(
+    new Map(poolKeys.map((k) => [`${k.chainId}:${k.poolAddress}`, k])).values()
+  );
+  const prices =
+    uniqueKeys.length > 0
+      ? await prisma.poolPrice.findMany({
+          where: {
+            OR: uniqueKeys.map((k) => ({
+              chainId: k.chainId,
+              poolAddress: k.poolAddress,
+            })),
+          },
+        })
+      : [];
+  const priceByKey = new Map(prices.map((p) => [`${p.chainId}:${p.poolAddress}`, p.price]));
+
+  return wallet.strategies.map((s) => {
+    const pos = s.positions[0];
+    const snap = s.snapshots[0];
+    const depositValue = pos?.depositValue != null ? Number(pos.depositValue) : null;
+    const positionValue = snap?.positionValue != null ? Number(snap.positionValue) : null;
+    const fees = snap?.fees != null ? Number(snap.fees) : null;
+    const strategyPnl =
+      depositValue != null && positionValue != null && fees != null
+        ? positionValue + fees - depositValue
+        : null;
+
+    let holdBenchmark: number | null = null;
+    let pureIl: number | null = null;
+    let netVsHold: number | null = null;
+
+    const price = priceByKey.get(`${s.pool.network.chainId}:${s.pool.poolAddress}`);
+    const currentPrice = price != null ? Number(price) : null;
+    const amount0 = pos?.amount0 != null ? Number(pos.amount0) : null;
+    const amount1 = pos?.amount1 != null ? Number(pos.amount1) : null;
+
+    if (currentPrice != null && amount0 != null && amount1 != null) {
+      holdBenchmark = amount0 * currentPrice + amount1;
+    } else if (depositValue != null && currentPrice == null) {
+      holdBenchmark = depositValue;
+    }
+
+    if (holdBenchmark != null && positionValue != null) {
+      pureIl = holdBenchmark - positionValue;
+    }
+    if (holdBenchmark != null && positionValue != null && fees != null) {
+      netVsHold = positionValue + fees - holdBenchmark;
+    }
+
+    return {
+      id: s.id,
+      poolId: s.poolId,
+      pool: s.pool,
+      rangePercent: Number(s.rangePercent),
+      tickRangeHalf: s.tickRangeHalf ?? null,
+      strategyType: s.strategyType,
+      avgAssetPrice: s.avgAssetPrice != null ? Number(s.avgAssetPrice) : null,
+      swapShareBps: s.swapShareBps ?? null,
+      active: s.active,
+      latestPosition: pos ?? null,
+      currentPrice: currentPrice ?? null,
+      createdAt: s.createdAt,
+      metrics: {
+        depositValue,
+        positionValue,
+        fees,
+        strategyPnl,
+        holdBenchmark,
+        pureIl,
+        netVsHold,
+      },
+    };
+  });
+}
+
+async function scanSupportedOpenPositions(walletAddress: string): Promise<SupportedOpenPosition[]> {
+  const pools = await prisma.pool.findMany({
+    include: {
+      network: {
+        select: {
+          chainId: true,
+          name: true,
+          rpcUrl: true,
+          nonfungiblePositionManagerAddress: true,
+          swapRouterAddress: true,
+        },
+      },
+    },
+  });
+
+  const poolByKey = new Map<string, typeof pools[number]>();
+  for (const pool of pools) {
+    poolByKey.set(
+      toPoolKey(pool.network.chainId, pool.token0Address, pool.token1Address, pool.feeBps),
+      pool
+    );
+    poolByKey.set(
+      toPoolKey(pool.network.chainId, pool.token1Address, pool.token0Address, pool.feeBps),
+      pool
+    );
+  }
+
+  const networkByChain = new Map<number, typeof pools[number]['network']>();
+  for (const pool of pools) {
+    if (!networkByChain.has(pool.network.chainId)) {
+      networkByChain.set(pool.network.chainId, pool.network);
+    }
+  }
+
+  const scanned: SupportedOpenPosition[] = [];
+  const poolPriceRows =
+    pools.length > 0
+      ? await prisma.poolPrice.findMany({
+          where: {
+            OR: pools.map((p) => ({ chainId: p.network.chainId, poolAddress: p.poolAddress })),
+          },
+        })
+      : [];
+  const poolPriceByKey = new Map(
+    poolPriceRows.map((row) => [`${row.chainId}:${row.poolAddress.toLowerCase()}`, row.price != null ? Number(row.price) : null])
+  );
+
+  for (const network of networkByChain.values()) {
+    try {
+      const provider = new JsonRpcProvider(network.rpcUrl);
+      const npmReader = new Contract(network.nonfungiblePositionManagerAddress, [
+        'function decreaseLiquidity((uint256 tokenId, uint128 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) external payable returns (uint256 amount0, uint256 amount1)',
+        'function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) external payable returns (uint256 amount0, uint256 amount1)',
+      ], provider);
+      const ownerSigner = new VoidSigner(walletAddress, provider);
+      const npmAsOwner = npmReader.connect(ownerSigner) as any;
+      const decimalsCache = new Map<string, number>();
+
+      const tokenIds = await getOwnerPositionTokenIds(
+        provider,
+        network.nonfungiblePositionManagerAddress,
+        walletAddress
+      );
+      for (const tokenId of tokenIds) {
+        const position = await getPosition(provider, network.nonfungiblePositionManagerAddress, tokenId);
+        if (!position) continue;
+        // Show only truly open positions: liquidity must still be in the position.
+        if (position.liquidity <= BigInt(0)) continue;
+        const pool = poolByKey.get(
+          toPoolKey(network.chainId, position.token0, position.token1, position.fee)
+        );
+        if (!pool) continue;
+
+        const poolPriceKey = `${pool.network.chainId}:${pool.poolAddress.toLowerCase()}`;
+        const currentPrice = poolPriceByKey.get(poolPriceKey) ?? null;
+
+        const token0Key = `${network.chainId}:${pool.token0Address.toLowerCase()}`;
+        const token1Key = `${network.chainId}:${pool.token1Address.toLowerCase()}`;
+        let token0Decimals = decimalsCache.get(token0Key);
+        let token1Decimals = decimalsCache.get(token1Key);
+        if (token0Decimals == null) {
+          try {
+            const erc20 = new Contract(pool.token0Address, ERC20_DECIMALS_ABI, provider);
+            token0Decimals = Number(await erc20.decimals());
+            decimalsCache.set(token0Key, token0Decimals);
+          } catch {
+            token0Decimals = getFallbackTokenDecimals(pool.token0Symbol) ?? 18;
+          }
+        }
+        if (token1Decimals == null) {
+          try {
+            const erc20 = new Contract(pool.token1Address, ERC20_DECIMALS_ABI, provider);
+            token1Decimals = Number(await erc20.decimals());
+            decimalsCache.set(token1Key, token1Decimals);
+          } catch {
+            token1Decimals = getFallbackTokenDecimals(pool.token1Symbol) ?? 18;
+          }
+        }
+        const decimalsAdjustment = Math.pow(10, token0Decimals - token1Decimals);
+        const lowerPrice = tickToPrice(position.tickLower) * decimalsAdjustment;
+        const upperPrice = tickToPrice(position.tickUpper) * decimalsAdjustment;
+
+        let estimatedPositionValue: number | null = null;
+        let estimatedFeesValue: number | null = null;
+        try {
+          const deadline = Math.floor(Date.now() / 1000) + 1200;
+          const [principal0Raw, principal1Raw] = await npmAsOwner.decreaseLiquidity.staticCall({
+            tokenId,
+            liquidity: position.liquidity,
+            amount0Min: BigInt(0),
+            amount1Min: BigInt(0),
+            deadline,
+          });
+          const [fees0Raw, fees1Raw] = await npmAsOwner.collect.staticCall({
+            tokenId,
+            recipient: walletAddress,
+            amount0Max: MAX_UINT128,
+            amount1Max: MAX_UINT128,
+          });
+
+          const principal0 = Number(principal0Raw) / 10 ** token0Decimals;
+          const principal1 = Number(principal1Raw) / 10 ** token1Decimals;
+          const fees0 = Number(fees0Raw) / 10 ** token0Decimals;
+          const fees1 = Number(fees1Raw) / 10 ** token1Decimals;
+          if (currentPrice != null) {
+            estimatedPositionValue = principal0 * currentPrice + principal1;
+            estimatedFeesValue = fees0 * currentPrice + fees1;
+          }
+        } catch (err) {
+          server.log.debug({ err, chainId: network.chainId, tokenId: tokenId.toString() }, 'Could not estimate value/fees for open position');
+        }
+
+        scanned.push({
+          chainId: network.chainId,
+          tokenId: tokenId.toString(),
+          lowerTick: position.tickLower,
+          upperTick: position.tickUpper,
+          fee: position.fee,
+          currentPrice,
+          lowerPrice,
+          upperPrice,
+          estimatedPositionValue,
+          estimatedFeesValue,
+          pool: {
+            id: pool.id,
+            poolAddress: pool.poolAddress,
+            token0Address: pool.token0Address,
+            token1Address: pool.token1Address,
+            token0Symbol: pool.token0Symbol,
+            token1Symbol: pool.token1Symbol,
+            feeBps: pool.feeBps,
+            tickSpacing: pool.tickSpacing,
+            network: {
+              chainId: pool.network.chainId,
+              name: pool.network.name,
+              rpcUrl: pool.network.rpcUrl,
+              nonfungiblePositionManagerAddress: pool.network.nonfungiblePositionManagerAddress,
+              swapRouterAddress: pool.network.swapRouterAddress,
+            },
+          },
+        });
+      }
+    } catch (err) {
+      server.log.warn({ err, chainId: network.chainId }, 'Failed to scan open positions for network');
+    }
+  }
+  return scanned;
+}
+
+async function saveBiconomySessionForWallet(args: {
+  walletId: string;
+  fallbackWalletAddress: string;
+  smartAccountAddress?: string;
+  sessionData?: unknown;
+  signersData?: unknown;
+}): Promise<void> {
+  const { walletId, fallbackWalletAddress, smartAccountAddress, sessionData, signersData } = args;
+  if (sessionData == null && signersData == null && smartAccountAddress == null) return;
+
+  const updateData: {
+    biconomySessionData?: Prisma.InputJsonValue;
+    biconomySignersData?: Prisma.InputJsonValue;
+    smartAccountAddress?: string;
+  } = {};
+  if (sessionData != null) updateData.biconomySessionData = toJsonInput(sessionData);
+  if (signersData != null) updateData.biconomySignersData = toJsonInput(signersData);
+  if (smartAccountAddress != null) updateData.smartAccountAddress = smartAccountAddress;
+
+  await prisma.wallet.update({
+    where: { id: walletId },
+    data: updateData,
+  });
+
+  const accountAddress = (smartAccountAddress ?? fallbackWalletAddress).toLowerCase();
+  const basePath = process.env.BICONOMY_SESSION_STORAGE_PATH ?? './sessionStorageData';
+  const fs = await import('fs');
+  const path = await import('path');
+  const dir = path.resolve(basePath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  if (sessionData != null) {
+    fs.writeFileSync(
+      path.join(dir, `${accountAddress}_sessions.json`),
+      typeof sessionData === 'string' ? sessionData : JSON.stringify(sessionData),
+      'utf8'
+    );
+  }
+  if (signersData != null) {
+    fs.writeFileSync(
+      path.join(dir, `${accountAddress}_signers.json`),
+      typeof signersData === 'string' ? signersData : JSON.stringify(signersData),
+      'utf8'
+    );
+  }
 }
 
 server.get('/', async () => ({
@@ -157,100 +548,114 @@ server.get<{ Querystring: { wallet: string } }>('/api/positions', async (req, re
   if (!walletAddress) {
     return reply.status(400).send({ error: 'Query wallet is required' });
   }
-  const wallet = await prisma.wallet.findFirst({
-    where: { address: { equals: walletAddress, mode: 'insensitive' } },
-    include: {
-      strategies: {
-        where: { active: true },
-        include: {
-          pool: { include: { network: { select: { chainId: true, name: true, nonfungiblePositionManagerAddress: true, swapRouterAddress: true, rpcUrl: true } } } },
-          positions: { orderBy: { createdAt: 'desc' }, take: 1 },
-          snapshots: { orderBy: { createdAt: 'desc' }, take: 1 },
-        },
-        orderBy: { createdAt: 'desc' },
-      },
-    },
+  const positions = await getWalletStrategiesMapped(walletAddress, false);
+  return reply.send(positions);
+});
+
+server.get<{ Querystring: { wallet: string } }>('/api/positions/open', async (req, reply) => {
+  const walletAddress = req.query.wallet;
+  if (!walletAddress) {
+    return reply.status(400).send({ error: 'Query wallet is required' });
+  }
+
+  const strategies = await getWalletStrategiesMapped(walletAddress, true);
+  const scannedOpenPositions = await scanSupportedOpenPositions(walletAddress);
+
+  const strategyByTokenKey = new Map<string, StrategyListItem>();
+  for (const strategy of strategies) {
+    const tokenId = strategy.latestPosition?.tokenId;
+    const chainId = strategy.pool?.network?.chainId;
+    if (!tokenId || chainId == null) continue;
+    const key = `${chainId}:${String(tokenId)}`;
+    const existing = strategyByTokenKey.get(key);
+    if (!existing) {
+      strategyByTokenKey.set(key, strategy);
+      continue;
+    }
+    if (!existing.active && strategy.active) {
+      strategyByTokenKey.set(key, strategy);
+      continue;
+    }
+    if (strategy.createdAt > existing.createdAt) {
+      strategyByTokenKey.set(key, strategy);
+    }
+  }
+
+  const tracked: Array<{
+    trackingState: 'tracked';
+    chainId: number;
+    tokenId: string;
+    lowerTick: number;
+    upperTick: number;
+    currentPrice: number | null;
+    lowerPrice: number;
+    upperPrice: number;
+    estimatedPositionValue: number | null;
+    estimatedFeesValue: number | null;
+    pool: SupportedOpenPosition['pool'];
+    strategy: StrategyListItem;
+  }> = [];
+  const untracked: Array<{
+    trackingState: 'untracked';
+    chainId: number;
+    tokenId: string;
+    lowerTick: number;
+    upperTick: number;
+    currentPrice: number | null;
+    lowerPrice: number;
+    upperPrice: number;
+    estimatedPositionValue: number | null;
+    estimatedFeesValue: number | null;
+    pool: SupportedOpenPosition['pool'];
+    strategy: StrategyListItem | null;
+  }> = [];
+
+  for (const openPosition of scannedOpenPositions) {
+    const strategy = strategyByTokenKey.get(`${openPosition.chainId}:${openPosition.tokenId}`) ?? null;
+    if (strategy?.active) {
+      tracked.push({
+        trackingState: 'tracked',
+        chainId: openPosition.chainId,
+        tokenId: openPosition.tokenId,
+        lowerTick: openPosition.lowerTick,
+        upperTick: openPosition.upperTick,
+        currentPrice: openPosition.currentPrice,
+        lowerPrice: openPosition.lowerPrice,
+        upperPrice: openPosition.upperPrice,
+        estimatedPositionValue: openPosition.estimatedPositionValue,
+        estimatedFeesValue: openPosition.estimatedFeesValue,
+        pool: openPosition.pool,
+        strategy,
+      });
+    } else {
+      untracked.push({
+        trackingState: 'untracked',
+        chainId: openPosition.chainId,
+        tokenId: openPosition.tokenId,
+        lowerTick: openPosition.lowerTick,
+        upperTick: openPosition.upperTick,
+        currentPrice: openPosition.currentPrice,
+        lowerPrice: openPosition.lowerPrice,
+        upperPrice: openPosition.upperPrice,
+        estimatedPositionValue: openPosition.estimatedPositionValue,
+        estimatedFeesValue: openPosition.estimatedFeesValue,
+        pool: openPosition.pool,
+        strategy,
+      });
+    }
+  }
+
+  tracked.sort((a, b) => b.strategy.createdAt.getTime() - a.strategy.createdAt.getTime());
+  untracked.sort((a, b) => {
+    if (a.chainId !== b.chainId) return a.chainId - b.chainId;
+    return a.tokenId.localeCompare(b.tokenId, undefined, { numeric: true });
   });
-  if (!wallet) return reply.send([]);
 
-  const poolKeys = wallet.strategies.map((s) => ({
-    chainId: s.pool.network.chainId,
-    poolAddress: s.pool.poolAddress,
-  }));
-  const uniqueKeys = Array.from(
-    new Map(poolKeys.map((k) => [`${k.chainId}:${k.poolAddress}`, k])).values()
-  );
-  const prices =
-    uniqueKeys.length > 0
-      ? await prisma.poolPrice.findMany({
-          where: {
-            OR: uniqueKeys.map((k) => ({
-              chainId_poolAddress: { chainId: k.chainId, poolAddress: k.poolAddress },
-            })),
-          },
-        })
-      : [];
-  const priceByKey = new Map(prices.map((p) => [`${p.chainId}:${p.poolAddress}`, p.price]));
-
-  return reply.send(
-    wallet.strategies.map((s) => {
-      const pos = s.positions[0];
-      const snap = s.snapshots[0];
-      const depositValue = pos?.depositValue != null ? Number(pos.depositValue) : null;
-      const positionValue = snap?.positionValue != null ? Number(snap.positionValue) : null;
-      const fees = snap?.fees != null ? Number(snap.fees) : null;
-      const strategyPnl =
-        depositValue != null && positionValue != null && fees != null
-          ? positionValue + fees - depositValue
-          : null;
-
-      let holdBenchmark: number | null = null;
-      let pureIl: number | null = null;
-      let netVsHold: number | null = null;
-
-      const price = priceByKey.get(`${s.pool.network.chainId}:${s.pool.poolAddress}`);
-      const currentPrice = price != null ? Number(price) : null;
-      const amount0 = pos?.amount0 != null ? Number(pos.amount0) : null;
-      const amount1 = pos?.amount1 != null ? Number(pos.amount1) : null;
-
-      if (currentPrice != null && amount0 != null && amount1 != null) {
-        holdBenchmark = amount0 * currentPrice + amount1;
-      } else if (depositValue != null && currentPrice == null) {
-        holdBenchmark = depositValue;
-      }
-
-      if (holdBenchmark != null && positionValue != null) {
-        pureIl = holdBenchmark - positionValue;
-      }
-      if (holdBenchmark != null && positionValue != null && fees != null) {
-        netVsHold = positionValue + fees - holdBenchmark;
-      }
-
-      return {
-        id: s.id,
-        poolId: s.poolId,
-        pool: s.pool,
-        rangePercent: Number(s.rangePercent),
-        tickRangeHalf: s.tickRangeHalf ?? null,
-        strategyType: s.strategyType,
-        avgAssetPrice: s.avgAssetPrice != null ? Number(s.avgAssetPrice) : null,
-        swapShareBps: s.swapShareBps ?? null,
-        active: s.active,
-        latestPosition: pos ?? null,
-        currentPrice: currentPrice ?? null,
-        createdAt: s.createdAt,
-        metrics: {
-          depositValue,
-          positionValue,
-          fees,
-          strategyPnl,
-          holdBenchmark,
-          pureIl,
-          netVsHold,
-        },
-      };
-    })
-  );
+  return reply.send({
+    tracked,
+    untracked,
+    total: tracked.length + untracked.length,
+  });
 });
 
 /** GET /api/wallet/session?wallet=0x...&chainId=42161 — check if wallet has session/auth for wallet (and optional chain) */
@@ -331,16 +736,16 @@ server.post<{
       const updatePayload: {
         authMessage?: string;
         authSignature?: string;
-        biconomySessionData?: unknown;
-        biconomySignersData?: unknown;
+        biconomySessionData?: Prisma.InputJsonValue;
+        biconomySignersData?: Prisma.InputJsonValue;
       } = {};
       if (authMessage != null) updatePayload.authMessage = authMessage;
       if (authSignature != null) updatePayload.authSignature = authSignature;
       if (sessionData != null) {
-        updatePayload.biconomySessionData = typeof sessionData === 'string' ? JSON.parse(sessionData) : sessionData;
+        updatePayload.biconomySessionData = toJsonInput(sessionData);
       }
       if (signersData != null) {
-        updatePayload.biconomySignersData = typeof signersData === 'string' ? JSON.parse(signersData) : signersData;
+        updatePayload.biconomySignersData = toJsonInput(signersData);
       }
       if (Object.keys(updatePayload).length > 0) {
         await prisma.walletSession.upsert({
@@ -381,16 +786,16 @@ server.post<{
     const updateData: {
       authMessage?: string;
       authSignature?: string;
-      biconomySessionData?: unknown;
-      biconomySignersData?: unknown;
+      biconomySessionData?: Prisma.InputJsonValue;
+      biconomySignersData?: Prisma.InputJsonValue;
     } = {};
     if (authMessage != null) updateData.authMessage = authMessage;
     if (authSignature != null) updateData.authSignature = authSignature;
     if (sessionData != null) {
-      updateData.biconomySessionData = typeof sessionData === 'string' ? JSON.parse(sessionData) : sessionData;
+      updateData.biconomySessionData = toJsonInput(sessionData);
     }
     if (signersData != null) {
-      updateData.biconomySignersData = typeof signersData === 'string' ? JSON.parse(signersData) : signersData;
+      updateData.biconomySignersData = toJsonInput(signersData);
     }
     if (Object.keys(updateData).length > 0) {
       await prisma.wallet.update({ where: { id: wallet.id }, data: updateData });
@@ -661,6 +1066,158 @@ server.post<{ Body: { strategyId: string } }>('/api/strategy/stop-tracking', asy
 });
 
 server.post<{
+  Body: {
+    walletAddress: string;
+    chainId: number;
+    tokenId: string;
+    strategyType?: string;
+    rangePercent?: number;
+    tickRangeHalf?: number;
+    swapShareBps?: number;
+    sessionData?: unknown;
+    signersData?: unknown;
+    smartAccountAddress?: string;
+  };
+}>(
+  '/api/strategy/enable-tracking',
+  { preHandler: [optionalTelegramInitDataHook] },
+  async (req, reply) => {
+    const {
+      walletAddress,
+      chainId,
+      tokenId,
+      strategyType = 'swap_middle',
+      rangePercent = 1,
+      tickRangeHalf = 3,
+      swapShareBps,
+      sessionData,
+      signersData,
+      smartAccountAddress,
+    } = req.body;
+    if (!walletAddress || !tokenId || chainId == null) {
+      return reply.status(400).send({ error: 'walletAddress, chainId and tokenId are required' });
+    }
+    if (!Number.isInteger(chainId)) {
+      return reply.status(400).send({ error: 'chainId must be an integer' });
+    }
+    if (swapShareBps != null && (!Number.isInteger(swapShareBps) || swapShareBps < 0 || swapShareBps > 10_000)) {
+      return reply.status(400).send({ error: 'swapShareBps must be an integer between 0 and 10000 (basis points)' });
+    }
+    if (!STRATEGY_TYPES.includes(strategyType as any)) {
+      return reply.status(400).send({ error: 'strategyType must be one of: simple, swap_middle, avoid_il' });
+    }
+    if ((rangePercent == null || rangePercent <= 0) && (tickRangeHalf == null || tickRangeHalf < 1)) {
+      return reply.status(400).send({ error: 'Either positive rangePercent or tickRangeHalf (>= 1) is required' });
+    }
+
+    const scanned = await scanSupportedOpenPositions(walletAddress);
+    const openPosition = scanned.find((p) => p.chainId === chainId && p.tokenId === String(tokenId));
+    if (!openPosition) {
+      return reply.status(404).send({ error: 'Open position not found in supported pools for this wallet' });
+    }
+
+    let wallet = await prisma.wallet.findFirst({
+      where: { address: { equals: walletAddress, mode: 'insensitive' } },
+    });
+    if (!wallet) {
+      wallet = await prisma.wallet.create({ data: { address: walletAddress } });
+    }
+    if (req.telegramUser) {
+      const tid = String(req.telegramUser.id);
+      let user = await prisma.user.findUnique({ where: { telegramUserId: tid } });
+      if (!user) user = await prisma.user.create({ data: { telegramUserId: tid } });
+      if (wallet.userId !== user.id) {
+        wallet = await prisma.wallet.update({ where: { id: wallet.id }, data: { userId: user.id } });
+      }
+    }
+
+    const hasInlineSessionPayload = sessionData != null || signersData != null || smartAccountAddress != null;
+    const hasExistingSession = wallet.biconomySessionData != null || wallet.biconomySignersData != null;
+    if (!hasInlineSessionPayload && !hasExistingSession) {
+      return reply.status(400).send({
+        error: 'Biconomy session is required. Pass sessionData/signersData or create session in Mini App first.',
+      });
+    }
+
+    const existingStrategy = await prisma.strategy.findFirst({
+      where: {
+        walletId: wallet.id,
+        pool: { network: { chainId } },
+        positions: { some: { tokenId: String(tokenId) } },
+      },
+      include: {
+        positions: {
+          where: { tokenId: String(tokenId) },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const strategy =
+      existingStrategy != null
+        ? await prisma.strategy.update({
+            where: { id: existingStrategy.id },
+            data: {
+              active: true,
+              executionType: 'biconomy',
+              strategyType,
+              rangePercent: rangePercent > 0 ? rangePercent : 1,
+              tickRangeHalf: tickRangeHalf != null && tickRangeHalf >= 1 ? tickRangeHalf : undefined,
+              swapShareBps: swapShareBps != null ? swapShareBps : undefined,
+            },
+          })
+        : await prisma.strategy.create({
+            data: {
+              walletId: wallet.id,
+              poolId: openPosition.pool.id,
+              strategyType,
+              rangePercent: rangePercent > 0 ? rangePercent : 1,
+              tickRangeHalf: tickRangeHalf != null && tickRangeHalf >= 1 ? tickRangeHalf : undefined,
+              executionType: 'biconomy',
+              swapShareBps: swapShareBps != null ? swapShareBps : undefined,
+              active: true,
+            },
+          });
+
+    const hasPosition = await prisma.position.findFirst({
+      where: { strategyId: strategy.id, tokenId: String(tokenId) },
+      select: { id: true },
+    });
+    if (!hasPosition) {
+      await prisma.position.create({
+        data: {
+          strategyId: strategy.id,
+          tokenId: String(tokenId),
+          lowerTick: openPosition.lowerTick,
+          upperTick: openPosition.upperTick,
+        },
+      });
+    }
+
+    try {
+      await saveBiconomySessionForWallet({
+        walletId: wallet.id,
+        fallbackWalletAddress: wallet.address,
+        smartAccountAddress,
+        sessionData,
+        signersData,
+      });
+    } catch (err) {
+      server.log.error({ err, walletId: wallet.id }, 'Failed to save Biconomy session while enabling tracking');
+      return reply.status(500).send({ error: 'Failed to save session data for execution worker' });
+    }
+
+    return reply.send({
+      ok: true,
+      strategyId: strategy.id,
+      message: 'Tracking enabled and delegation session is ready for autonomous rebalancing',
+    });
+  }
+);
+
+server.post<{
   Params: { strategyId: string };
   Body: {
     signedMessage?: string;
@@ -697,39 +1254,13 @@ server.post<{
 
     if (sessionData != null || signersData != null || smartAccountAddress != null) {
       try {
-        const updateData: {
-          biconomySessionData?: unknown;
-          biconomySignersData?: unknown;
-          smartAccountAddress?: string;
-        } = {};
-        if (sessionData != null) updateData.biconomySessionData = typeof sessionData === 'string' ? JSON.parse(sessionData) : sessionData;
-        if (signersData != null) updateData.biconomySignersData = typeof signersData === 'string' ? JSON.parse(signersData) : signersData;
-        if (smartAccountAddress != null) updateData.smartAccountAddress = smartAccountAddress;
-        await prisma.wallet.update({
-          where: { id: strategy.walletId },
-          data: updateData,
+        await saveBiconomySessionForWallet({
+          walletId: strategy.walletId,
+          fallbackWalletAddress: strategy.wallet.address,
+          smartAccountAddress: smartAccountAddress ?? strategy.wallet.smartAccountAddress ?? undefined,
+          sessionData,
+          signersData,
         });
-        const accountAddress = (updateData.smartAccountAddress ?? strategy.wallet.smartAccountAddress ?? strategy.wallet.address).toLowerCase();
-        const basePath = process.env.BICONOMY_SESSION_STORAGE_PATH ?? './sessionStorageData';
-        const fs = await import('fs');
-        const path = await import('path');
-        const dir = path.resolve(basePath);
-        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-        const filePrefix = accountAddress;
-        if (sessionData != null) {
-          fs.writeFileSync(
-            path.join(dir, `${filePrefix}_sessions.json`),
-            typeof sessionData === 'string' ? sessionData : JSON.stringify(sessionData),
-            'utf8'
-          );
-        }
-        if (signersData != null) {
-          fs.writeFileSync(
-            path.join(dir, `${filePrefix}_signers.json`),
-            typeof signersData === 'string' ? signersData : JSON.stringify(signersData),
-            'utf8'
-          );
-        }
         server.log.info({ strategyId, walletId: strategy.walletId }, 'Biconomy session saved to DB and session storage path');
 
         // Enqueue mint job only after session is saved, so the worker has the session when it runs.

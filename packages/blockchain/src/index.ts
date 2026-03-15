@@ -14,6 +14,8 @@ export { sqrtPriceX96ToPrice } from './price.js';
 
 // NonfungiblePositionManager
 export {
+  getOwnerPositionCount,
+  getOwnerPositionTokenIds,
   getPosition,
   encodeDecreaseLiquidity,
   encodeCollect,

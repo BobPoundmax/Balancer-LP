@@ -55,6 +55,14 @@ export async function getPositions(walletAddress: string) {
   return r.json();
 }
 
+export async function getOpenPositions(walletAddress: string) {
+  const r = await fetch(
+    `${API_BASE}/api/positions/open?wallet=${encodeURIComponent(walletAddress)}`
+  );
+  if (!r.ok) throw new Error('Failed to fetch open positions');
+  return r.json();
+}
+
 /** GET /api/wallet/session — check if wallet has session or auth signature (optional chainId for per-chain) */
 export async function getWalletSession(
   walletAddress: string,
@@ -210,6 +218,30 @@ export async function stopTrackingStrategy(strategyId: string) {
   if (!r.ok) {
     const e = await r.json().catch(() => ({}));
     throw new Error(e.error ?? 'Failed to stop tracking');
+  }
+  return r.json();
+}
+
+export async function enableTracking(body: {
+  walletAddress: string;
+  chainId: number;
+  tokenId: string;
+  strategyType?: string;
+  rangePercent?: number;
+  tickRangeHalf?: number;
+  swapShareBps?: number;
+  sessionData?: unknown;
+  signersData?: unknown;
+  smartAccountAddress?: string;
+}) {
+  const r = await fetch(`${API_BASE}/api/strategy/enable-tracking`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getTelegramInitDataHeader() },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error((e as { error?: string }).error ?? 'Failed to enable tracking');
   }
   return r.json();
 }
