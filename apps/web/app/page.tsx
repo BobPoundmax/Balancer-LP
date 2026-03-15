@@ -87,6 +87,65 @@ function getGasOverridesForChain(chainId: number): { maxFeePerGas?: bigint; maxP
 /** Explicit gas limits so wallet does not over-estimate (e.g. use mainnet-style limits). */
 const GAS_LIMIT_SWAP = BigInt(350_000);   // Uniswap V3 exactInputSingle
 const GAS_LIMIT_MINT = BigInt(550_000);   // NPM.mint
+/** Dust thresholds to avoid infinite "swap required" loop after near-perfect rebalance. */
+const MIN_MEANINGFUL_SWAP_TOKEN0_WEI = BigInt(1_000_000_000_000); // 0.000001 token0 (18 decimals)
+const MIN_MEANINGFUL_SWAP_TOKEN1_WEI = BigInt(1); // 0.000001 token1 (6 decimals)
+const RATIO_SCALE = BigInt(1_000_000_000_000);
+const POOL_SLOT0_ABI = [
+  {
+    type: 'function',
+    name: 'slot0',
+    stateMutability: 'view',
+    inputs: [],
+    outputs: [
+      { name: 'sqrtPriceX96', type: 'uint160' },
+      { name: 'tick', type: 'int24' },
+      { name: 'observationIndex', type: 'uint16' },
+      { name: 'observationCardinality', type: 'uint16' },
+      { name: 'observationCardinalityNext', type: 'uint16' },
+      { name: 'feeProtocol', type: 'uint8' },
+      { name: 'unlocked', type: 'bool' },
+    ],
+  },
+] as const;
+
+function isMeaningfulSwapAmount(amountIn: bigint, swapToken0ForToken1: boolean): boolean {
+  if (amountIn <= BigInt(0)) return false;
+  return swapToken0ForToken1
+    ? amountIn > MIN_MEANINGFUL_SWAP_TOKEN0_WEI
+    : amountIn > MIN_MEANINGFUL_SWAP_TOKEN1_WEI;
+}
+
+function ratioToScaled(ratio: number): bigint | null {
+  if (!Number.isFinite(ratio) || ratio <= 0 || ratio === Infinity) return null;
+  return BigInt(Math.round(ratio * Number(RATIO_SCALE)));
+}
+
+function getRequiredStableForAssetWei(
+  assetWei: bigint,
+  ratioToken1PerToken0Scaled: bigint,
+  isToken0Asset: boolean
+): bigint {
+  const dec18 = BigInt(10) ** BigInt(18);
+  const dec6 = BigInt(10) ** BigInt(6);
+  if (isToken0Asset) {
+    return (assetWei * ratioToken1PerToken0Scaled * dec6) / (RATIO_SCALE * dec18);
+  }
+  return (assetWei * RATIO_SCALE * dec6) / (ratioToken1PerToken0Scaled * dec18);
+}
+
+function getRequiredAssetForStableWei(
+  stableWei: bigint,
+  ratioToken1PerToken0Scaled: bigint,
+  isToken0Asset: boolean
+): bigint {
+  const dec18 = BigInt(10) ** BigInt(18);
+  const dec6 = BigInt(10) ** BigInt(6);
+  if (isToken0Asset) {
+    return (stableWei * RATIO_SCALE * dec18) / (ratioToken1PerToken0Scaled * dec6);
+  }
+  return (stableWei * ratioToken1PerToken0Scaled * dec18) / (RATIO_SCALE * dec6);
+}
 
 /** Chain IDs where WETH is wrapped native ETH; we show native + WETH as available balance. */
 const NATIVE_ETH_CHAIN_IDS = new Set([42161, 8453, 10]); // Arbitrum, Base, Optimism
@@ -428,7 +487,6 @@ export default function Home() {
     onSuccess: (_data: { strategy: { id: string }; jobId: string; positionCreated?: boolean }) => {
       setCreatedStrategyId(_data.strategy.id);
       setPositionCreatedOnSubmit(_data.positionCreated ?? null);
-      setStep('mintPosition');
     },
   });
 
@@ -489,6 +547,8 @@ export default function Home() {
       return;
     }
     const isToken0Asset = pool.token0Symbol === selectedPair.asset;
+    const decimals0 = isToken0Asset ? 18 : 6;
+    const decimals1 = isToken0Asset ? 6 : 18;
     const assetDecimals = 18;
     const stableDecimals = 6;
     const amount0 = isToken0Asset
@@ -505,9 +565,9 @@ export default function Home() {
     let amountIn: bigint;
     if (currentTick != null && price > 0 && pool.tickSpacing != null) {
       const { lowerTick, upperTick } = getTicksForMintFromTicks(currentTick, tickRangeHalf, pool.tickSpacing);
-      const ratio = getAmountsRatioForRange(priceToken1PerToken0, lowerTick, upperTick, 18, 6);
+      const ratio = getAmountsRatioForRange(priceToken1PerToken0, lowerTick, upperTick, 0, 0);
       if (Number.isFinite(ratio) && ratio > 0 && ratio !== Infinity) {
-        const out = getSwapAmountForProportion(amount0, amount1, ratio, 18, 6, priceToken1PerToken0);
+        const out = getSwapAmountForProportion(amount0, amount1, ratio, decimals0, decimals1, priceToken1PerToken0);
         swapToken0ForToken1 = out.swapToken0ForToken1;
         amountIn = out.amountIn;
       } else {
@@ -526,7 +586,7 @@ export default function Home() {
       swapToken0ForToken1 = out.swapToken0ForToken1;
       amountIn = out.amountIn;
     }
-    if (amountIn === BigInt(0)) return;
+    if (!isMeaningfulSwapAmount(amountIn, swapToken0ForToken1)) return;
     setParamsSwapError(null);
     setSwapPending(true);
     const chainId = pool.network.chainId;
@@ -979,7 +1039,9 @@ export default function Home() {
       paramsAmount1 = BigInt(0);
     }
     const priceForParams = poolPrice?.price ?? 0;
-    const isToken0AssetParams = selectedPair && poolForParams?.token0Symbol === selectedPair.asset;
+    const isToken0AssetParams = !!(selectedPair && poolForParams?.token0Symbol === selectedPair.asset);
+    const paramsDecimals0 = isToken0AssetParams ? 18 : 6;
+    const paramsDecimals1 = isToken0AssetParams ? 6 : 18;
     // poolPrice.price is already token1/token0 (pool order).
     const priceToken1PerToken0Params = priceForParams > 0 ? priceForParams : 0;
     const currentTickParams = priceToken1PerToken0Params > 0 && poolForParams?.tickSpacing != null ? priceToTick(priceToken1PerToken0Params) : null;
@@ -988,9 +1050,9 @@ export default function Home() {
     let paramsSwapToken0ForToken1 = false;
     if (currentTickParams != null && priceForParams > 0 && poolForParams?.tickSpacing != null) {
       const { lowerTick, upperTick } = getTicksForMintFromTicks(currentTickParams, tickRangeHalf, poolForParams.tickSpacing);
-      paramsRatio = getAmountsRatioForRange(priceToken1PerToken0Params, lowerTick, upperTick, 18, 6);
+      paramsRatio = getAmountsRatioForRange(priceToken1PerToken0Params, lowerTick, upperTick, 0, 0);
       if (Number.isFinite(paramsRatio) && paramsRatio > 0 && paramsRatio !== Infinity) {
-        const out = getSwapAmountForProportion(paramsAmount0, paramsAmount1, paramsRatio, 18, 6, priceToken1PerToken0Params);
+        const out = getSwapAmountForProportion(paramsAmount0, paramsAmount1, paramsRatio, paramsDecimals0, paramsDecimals1, priceToken1PerToken0Params);
         paramsAmountIn = out.amountIn;
         paramsSwapToken0ForToken1 = out.swapToken0ForToken1;
       } else {
@@ -1009,7 +1071,7 @@ export default function Home() {
       paramsAmountIn = out.amountIn;
       paramsSwapToken0ForToken1 = out.swapToken0ForToken1;
     }
-    const paramsNeedsSwap = paramsAmountIn > BigInt(0);
+    const paramsNeedsSwap = isMeaningfulSwapAmount(paramsAmountIn, paramsSwapToken0ForToken1);
     const paramsHasSwapRouter = !!poolForParams?.network?.swapRouterAddress;
     const paramsSwapTokenInSymbol = poolForParams && (paramsSwapToken0ForToken1 ? poolForParams.token0Symbol : poolForParams.token1Symbol);
     const paramsSwapTokenOutSymbol = poolForParams && (paramsSwapToken0ForToken1 ? poolForParams.token1Symbol : poolForParams.token0Symbol);
@@ -1132,6 +1194,7 @@ export default function Home() {
                 value={assetAmount}
                 onChange={(e) => {
                   const raw = e.target.value;
+                  setParamsSwapError(null);
                   try {
                     const enteredWei = parseUnits(raw === '' ? '0' : raw, 18);
                     if (enteredWei > effectiveAssetBalanceWei) {
@@ -1150,7 +1213,16 @@ export default function Home() {
                 type="button"
                 className="btn btnSecondary"
                 onClick={() => {
-                  setAssetAmount(formatUnits(effectiveAssetBalanceWei, 18));
+                  setParamsSwapError(null);
+                  const assetWei = effectiveAssetBalanceWei;
+                  setAssetAmount(formatUnits(assetWei, 18));
+                  const ratioScaled = ratioToScaled(paramsRatio);
+                  if (!ratioScaled) return;
+                  const requiredStableWei = getRequiredStableForAssetWei(assetWei, ratioScaled, isToken0AssetParams);
+                  const stableWeiToSet = token1BalanceWei != null && requiredStableWei > token1BalanceWei
+                    ? token1BalanceWei
+                    : requiredStableWei;
+                  setStableAmount(formatUnits(stableWeiToSet, 6));
                 }}
                 disabled={token0BalanceError || (token0BalanceWei === undefined && !isWethPoolOnNativeEthChain) || effectiveAssetBalanceWei === BigInt(0)}
               >
@@ -1178,6 +1250,7 @@ export default function Home() {
                 value={stableAmount}
                 onChange={(e) => {
                   const raw = e.target.value;
+                  setParamsSwapError(null);
                   try {
                     const enteredWei = parseUnits(raw === '' ? '0' : raw, 6);
                     if (token1BalanceWei != null && enteredWei > token1BalanceWei) {
@@ -1196,7 +1269,17 @@ export default function Home() {
                 type="button"
                 className="btn btnSecondary"
                 onClick={() => {
-                  if (token1BalanceWei !== undefined) setStableAmount(formatUnits(token1BalanceWei, 6));
+                  if (token1BalanceWei === undefined) return;
+                  setParamsSwapError(null);
+                  const stableWei = token1BalanceWei;
+                  setStableAmount(formatUnits(stableWei, 6));
+                  const ratioScaled = ratioToScaled(paramsRatio);
+                  if (!ratioScaled) return;
+                  const requiredAssetWei = getRequiredAssetForStableWei(stableWei, ratioScaled, isToken0AssetParams);
+                  const assetWeiToSet = requiredAssetWei > effectiveAssetBalanceWei
+                    ? effectiveAssetBalanceWei
+                    : requiredAssetWei;
+                  setAssetAmount(formatUnits(assetWeiToSet, 18));
                 }}
                 disabled={token1BalanceError || token1BalanceWei === undefined || token1BalanceWei === BigInt(0)}
               >
@@ -1305,6 +1388,151 @@ export default function Home() {
     );
   }
 
+  const handleMintPositionClick = async (opts?: { strategyId?: string; useWalletBalances?: boolean }) => {
+    const strategyId = opts?.strategyId ?? createdStrategyId;
+    const useWalletBalances = opts?.useWalletBalances ?? false;
+    if (!address || !strategyId || !selectedPool?.network || !publicClient || !sendTransactionAsync) return;
+    const pool = selectedPool as {
+      poolAddress?: string;
+      token0Address: string;
+      token1Address: string;
+      token0Symbol?: string;
+      token1Symbol?: string;
+      feeBps: number;
+      tickSpacing: number;
+      network: { chainId: number; nonfungiblePositionManagerAddress: string };
+    };
+    const chainId = pool.network.chainId;
+    const npmAddress = pool.network.nonfungiblePositionManagerAddress;
+    const price = poolPrice?.price ?? 0;
+    const priceToken1PerToken0 = price > 0 ? price : 0;
+    let currentTickForMint: number | null = null;
+    if (pool.poolAddress) {
+      try {
+        const slot0 = await publicClient.readContract({
+          address: pool.poolAddress as `0x${string}`,
+          abi: POOL_SLOT0_ABI,
+          functionName: 'slot0',
+        });
+        currentTickForMint = Number(slot0[1]);
+      } catch {
+        currentTickForMint = null;
+      }
+    }
+    if (currentTickForMint == null && priceToken1PerToken0 > 0) {
+      currentTickForMint = priceToTick(priceToken1PerToken0);
+    }
+    const { lowerTick, upperTick } =
+      currentTickForMint != null
+        ? getTicksForMintFromTicks(currentTickForMint, tickRangeHalf, pool.tickSpacing)
+        : getTicksForMint(price, parseFloat(rangePercent) || 1, pool.tickSpacing, strategyType);
+    const deadline = Math.floor(Date.now() / 1000) + 1200;
+    const gasOverrides = getGasOverridesForChain(chainId);
+    setMintError(null);
+    setMintPending(true);
+    try {
+      if (switchChainAsync) await switchChainAsync({ chainId });
+      let amount0: bigint;
+      let amount1: bigint;
+      if (useWalletBalances) {
+        const [bal0, bal1] = await Promise.all([
+          publicClient.readContract({ address: pool.token0Address as `0x${string}`, abi: ERC20_BALANCE_ABI, functionName: 'balanceOf', args: [address] }),
+          publicClient.readContract({ address: pool.token1Address as `0x${string}`, abi: ERC20_BALANCE_ABI, functionName: 'balanceOf', args: [address] }),
+        ]);
+        amount0 = bal0;
+        amount1 = bal1;
+      } else {
+        if (!pendingAmount0Desired || !pendingAmount1Desired) throw new Error('Missing amounts for mint');
+        amount0 = BigInt(pendingAmount0Desired);
+        amount1 = BigInt(pendingAmount1Desired);
+      }
+      let [walletToken0Balance, walletToken1Balance] = await Promise.all([
+        publicClient.readContract({ address: pool.token0Address as `0x${string}`, abi: ERC20_BALANCE_ABI, functionName: 'balanceOf', args: [address] }),
+        publicClient.readContract({ address: pool.token1Address as `0x${string}`, abi: ERC20_BALANCE_ABI, functionName: 'balanceOf', args: [address] }),
+      ]);
+      const token0Deficit = amount0 > walletToken0Balance ? amount0 - walletToken0Balance : BigInt(0);
+      const canWrapNativeToWeth =
+        token0Deficit > BigInt(0) &&
+        pool.token0Symbol === 'WETH' &&
+        NATIVE_ETH_CHAIN_IDS.has(chainId);
+      if (canWrapNativeToWeth) {
+        const nativeBalanceNow = await publicClient.getBalance({ address: address as `0x${string}` });
+        if (nativeBalanceNow >= token0Deficit) {
+          const wrapTxHash = await sendTransactionAsync({
+            chainId,
+            to: pool.token0Address as `0x${string}`,
+            data: '0xd0e30db0', // WETH.deposit()
+            value: token0Deficit,
+            ...gasOverrides,
+          });
+          if (!wrapTxHash) throw new Error('WETH wrap tx submitted but hash not available');
+          await publicClient.waitForTransactionReceipt({ hash: wrapTxHash });
+          walletToken0Balance = await publicClient.readContract({
+            address: pool.token0Address as `0x${string}`,
+            abi: ERC20_BALANCE_ABI,
+            functionName: 'balanceOf',
+            args: [address],
+          });
+        }
+      }
+      if (amount0 > walletToken0Balance) amount0 = walletToken0Balance;
+      if (amount1 > walletToken1Balance) amount1 = walletToken1Balance;
+      if (amount0 <= BigInt(0) || amount1 <= BigInt(0)) {
+        throw new Error('Insufficient token balances for dual-asset mint. Please rebalance amounts and swap.');
+      }
+      const approve0 = buildApproveCalldata(npmAddress, amount0);
+      const approve1 = buildApproveCalldata(npmAddress, amount1);
+      const mintData = buildMintCalldata({
+        token0: pool.token0Address,
+        token1: pool.token1Address,
+        fee: pool.feeBps,
+        tickLower: lowerTick,
+        tickUpper: upperTick,
+        amount0Desired: amount0,
+        amount1Desired: amount1,
+        recipient: address,
+        deadline,
+      });
+      const approve0Hash = await sendTransactionAsync({
+        chainId,
+        to: pool.token0Address as `0x${string}`,
+        data: approve0 as `0x${string}`,
+        ...gasOverrides,
+      });
+      if (!approve0Hash) throw new Error('Approve token0 tx submitted but hash not available');
+      await publicClient.waitForTransactionReceipt({ hash: approve0Hash });
+
+      const approve1Hash = await sendTransactionAsync({
+        chainId,
+        to: pool.token1Address as `0x${string}`,
+        data: approve1 as `0x${string}`,
+        ...gasOverrides,
+      });
+      if (!approve1Hash) throw new Error('Approve token1 tx submitted but hash not available');
+      await publicClient.waitForTransactionReceipt({ hash: approve1Hash });
+
+      // Preflight simulation after approvals are mined so wallet won't flag mint as guaranteed revert.
+      await publicClient.call({
+        account: address as `0x${string}`,
+        to: npmAddress as `0x${string}`,
+        data: mintData as `0x${string}`,
+      });
+
+      const mintTxHash = await sendTransactionAsync({ chainId, to: npmAddress as `0x${string}`, data: mintData as `0x${string}`, gas: GAS_LIMIT_MINT, ...gasOverrides });
+      if (!mintTxHash) throw new Error('Mint tx submitted but hash not available');
+      const receipt = await publicClient.waitForTransactionReceipt({ hash: mintTxHash });
+      const tokenId = parseMintTokenIdFromReceipt(receipt.logs, npmAddress);
+      if (!tokenId) throw new Error('Could not read new position tokenId from mint tx');
+      await registerPosition(strategyId, { tokenId, lowerTick, upperTick });
+      queryClient.invalidateQueries({ queryKey: ['positions', address] });
+      setStep('connect');
+    } catch (err) {
+      setMintError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMintPending(false);
+    }
+  };
+
   const handleDoSwapClick = async () => {
     if (!address || !selectedPool?.network || !pendingAmount0Desired || !pendingAmount1Desired || !sendTransactionAsync || !publicClient) return;
     const pool = selectedPool as { token0Address: string; token1Address: string; token0Symbol?: string; token1Symbol?: string; feeBps: number; tickSpacing: number; network: { chainId: number; swapRouterAddress?: string | null } };
@@ -1317,16 +1545,18 @@ export default function Home() {
     const amount0 = BigInt(pendingAmount0Desired);
     const amount1 = BigInt(pendingAmount1Desired);
     const price = poolPrice?.price ?? 0;
-    const isToken0Asset = selectedPair && pool.token0Symbol === selectedPair.asset;
+    const isToken0Asset = !!(selectedPair && pool.token0Symbol === selectedPair.asset);
+    const decimals0 = isToken0Asset ? 18 : 6;
+    const decimals1 = isToken0Asset ? 6 : 18;
     const priceToken1PerToken0 = price > 0 ? price : 0;
     const currentTick = priceToken1PerToken0 > 0 ? priceToTick(priceToken1PerToken0) : null;
     let swapToken0ForToken1: boolean;
     let amountIn: bigint;
     if (currentTick != null && price > 0) {
       const { lowerTick, upperTick } = getTicksForMintFromTicks(currentTick, tickRangeHalf, pool.tickSpacing);
-      const ratio = getAmountsRatioForRange(priceToken1PerToken0, lowerTick, upperTick, 18, 6);
+      const ratio = getAmountsRatioForRange(priceToken1PerToken0, lowerTick, upperTick, 0, 0);
       if (Number.isFinite(ratio) && ratio > 0 && ratio !== Infinity) {
-        const out = getSwapAmountForProportion(amount0, amount1, ratio, 18, 6, priceToken1PerToken0);
+        const out = getSwapAmountForProportion(amount0, amount1, ratio, decimals0, decimals1, priceToken1PerToken0);
         swapToken0ForToken1 = out.swapToken0ForToken1;
         amountIn = out.amountIn;
       } else {
@@ -1363,7 +1593,8 @@ export default function Home() {
       const payload = createStrategyPayload();
       if (payload) {
         try {
-          await createMutation.mutateAsync(payload);
+          const created = await createMutation.mutateAsync(payload);
+          await handleMintPositionClick({ strategyId: created.strategy.id, useWalletBalances: false });
         } catch (err) {
           setSwapError(err instanceof Error ? err.message : String(err));
         }
@@ -1376,6 +1607,20 @@ export default function Home() {
     const gasOverrides = getGasOverridesForChain(chainId);
     try {
       if (switchChainAsync) await switchChainAsync({ chainId });
+      const [balance0BeforeSwap, balance1BeforeSwap] = await Promise.all([
+        publicClient.readContract({
+          address: pool.token0Address as `0x${string}`,
+          abi: ERC20_BALANCE_ABI,
+          functionName: 'balanceOf',
+          args: [address as `0x${string}`],
+        }),
+        publicClient.readContract({
+          address: pool.token1Address as `0x${string}`,
+          abi: ERC20_BALANCE_ABI,
+          functionName: 'balanceOf',
+          args: [address as `0x${string}`],
+        }),
+      ]);
       const tokenIn = swapToken0ForToken1 ? pool.token0Address : pool.token1Address;
       const approveRouter = buildApproveCalldata(swapRouter, amountIn);
       const approveTxHash = await sendTransactionAsync({
@@ -1401,96 +1646,42 @@ export default function Home() {
       const swapTxHash = await sendTransactionAsync({ chainId, to: swapRouter as `0x${string}`, data: simulated.swapData as `0x${string}`, gas: GAS_LIMIT_SWAP, ...gasOverrides });
       if (!swapTxHash) throw new Error('Swap transaction submitted but hash not received');
       await publicClient.waitForTransactionReceipt({ hash: swapTxHash });
+      const [balance0AfterSwap, balance1AfterSwap] = await Promise.all([
+        publicClient.readContract({
+          address: pool.token0Address as `0x${string}`,
+          abi: ERC20_BALANCE_ABI,
+          functionName: 'balanceOf',
+          args: [address as `0x${string}`],
+        }),
+        publicClient.readContract({
+          address: pool.token1Address as `0x${string}`,
+          abi: ERC20_BALANCE_ABI,
+          functionName: 'balanceOf',
+          args: [address as `0x${string}`],
+        }),
+      ]);
+      const spent0 = balance0BeforeSwap > balance0AfterSwap ? balance0BeforeSwap - balance0AfterSwap : BigInt(0);
+      const spent1 = balance1BeforeSwap > balance1AfterSwap ? balance1BeforeSwap - balance1AfterSwap : BigInt(0);
+      const received0 = balance0AfterSwap > balance0BeforeSwap ? balance0AfterSwap - balance0BeforeSwap : BigInt(0);
+      const received1 = balance1AfterSwap > balance1BeforeSwap ? balance1AfterSwap - balance1BeforeSwap : BigInt(0);
+      const adjustedAmount0 = swapToken0ForToken1
+        ? (amount0 > spent0 ? amount0 - spent0 : BigInt(0)) + received0
+        : amount0 + received0;
+      const adjustedAmount1 = swapToken0ForToken1
+        ? amount1 + received1
+        : (amount1 > spent1 ? amount1 - spent1 : BigInt(0)) + received1;
+      setPendingAmount0Desired(adjustedAmount0.toString());
+      setPendingAmount1Desired(adjustedAmount1.toString());
       setSwapCompletedBeforeMint(true);
       const payload = createStrategyPayload();
       if (payload) {
-        await createMutation.mutateAsync(payload);
+        const created = await createMutation.mutateAsync(payload);
+        await handleMintPositionClick({ strategyId: created.strategy.id, useWalletBalances: false });
       }
     } catch (err) {
       setSwapError(err instanceof Error ? err.message : String(err));
     } finally {
       setSwapPending(false);
-    }
-  };
-
-  const handleNoSwapGoToMint = async () => {
-    if (!address || !selectedPoolId) return;
-    setSwapError(null);
-    try {
-      await createMutation.mutateAsync({
-        walletAddress: address,
-        poolId: selectedPoolId,
-        rangePercent: parseFloat(rangePercent) || 1,
-        tickRangeHalf,
-        strategyType,
-        swapShareBps: Math.round(swapSharePercent * 100),
-        avgAssetPrice: avgAssetPrice ? parseFloat(avgAssetPrice) : undefined,
-      });
-    } catch (err) {
-      setSwapError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleMintPositionClick = async () => {
-    if (!address || !createdStrategyId || !selectedPool?.network || !publicClient || !sendTransactionAsync) return;
-    const pool = selectedPool as { token0Address: string; token1Address: string; feeBps: number; tickSpacing: number; network: { chainId: number; nonfungiblePositionManagerAddress: string } };
-    const chainId = pool.network.chainId;
-    const npmAddress = pool.network.nonfungiblePositionManagerAddress;
-    const price = poolPrice?.price ?? 0;
-    const isToken0Asset = selectedPair && (pool as { token0Symbol?: string }).token0Symbol === selectedPair.asset;
-    const priceToken1PerToken0 = price > 0 ? price : 0;
-    const currentTickForMint = priceToken1PerToken0 > 0 ? priceToTick(priceToken1PerToken0) : null;
-    const { lowerTick, upperTick } =
-      currentTickForMint != null
-        ? getTicksForMintFromTicks(currentTickForMint, tickRangeHalf, pool.tickSpacing)
-        : getTicksForMint(price, parseFloat(rangePercent) || 1, pool.tickSpacing, strategyType);
-    const deadline = Math.floor(Date.now() / 1000) + 1200;
-    setMintError(null);
-    setMintPending(true);
-    try {
-      if (switchChainAsync) await switchChainAsync({ chainId });
-      let amount0: bigint;
-      let amount1: bigint;
-      if (swapCompletedBeforeMint) {
-        const [bal0, bal1] = await Promise.all([
-          publicClient.readContract({ address: pool.token0Address as `0x${string}`, abi: ERC20_BALANCE_ABI, functionName: 'balanceOf', args: [address] }),
-          publicClient.readContract({ address: pool.token1Address as `0x${string}`, abi: ERC20_BALANCE_ABI, functionName: 'balanceOf', args: [address] }),
-        ]);
-        amount0 = bal0;
-        amount1 = bal1;
-      } else {
-        if (!pendingAmount0Desired || !pendingAmount1Desired) throw new Error('Missing amounts for mint');
-        amount0 = BigInt(pendingAmount0Desired);
-        amount1 = BigInt(pendingAmount1Desired);
-      }
-      const approve0 = buildApproveCalldata(npmAddress, amount0);
-      const approve1 = buildApproveCalldata(npmAddress, amount1);
-      const mintData = buildMintCalldata({
-        token0: pool.token0Address,
-        token1: pool.token1Address,
-        fee: pool.feeBps,
-        tickLower: lowerTick,
-        tickUpper: upperTick,
-        amount0Desired: amount0,
-        amount1Desired: amount1,
-        recipient: address,
-        deadline,
-      });
-      const gasOverrides = getGasOverridesForChain(chainId);
-      await sendTransactionAsync({ chainId, to: pool.token0Address as `0x${string}`, data: approve0 as `0x${string}`, ...gasOverrides });
-      await sendTransactionAsync({ chainId, to: pool.token1Address as `0x${string}`, data: approve1 as `0x${string}`, ...gasOverrides });
-      const mintTxHash = await sendTransactionAsync({ chainId, to: npmAddress as `0x${string}`, data: mintData as `0x${string}`, gas: GAS_LIMIT_MINT, ...gasOverrides });
-      if (!mintTxHash) throw new Error('Mint tx submitted but hash not available');
-      const receipt = await publicClient.waitForTransactionReceipt({ hash: mintTxHash });
-      const tokenId = parseMintTokenIdFromReceipt(receipt.logs, npmAddress);
-      if (!tokenId) throw new Error('Could not read new position tokenId from mint tx');
-      await registerPosition(createdStrategyId, { tokenId, lowerTick, upperTick });
-      queryClient.invalidateQueries({ queryKey: ['positions', address] });
-      setStep('connect');
-    } catch (err) {
-      setMintError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setMintPending(false);
     }
   };
 
@@ -1662,16 +1853,18 @@ export default function Home() {
     const amount0 = pendingAmount0Desired ? BigInt(pendingAmount0Desired) : BigInt(0);
     const amount1 = pendingAmount1Desired ? BigInt(pendingAmount1Desired) : BigInt(0);
     const price = poolPrice?.price ?? 0;
-    const isToken0Asset = selectedPair && pool?.token0Symbol === selectedPair.asset;
+    const isToken0Asset = !!(selectedPair && pool?.token0Symbol === selectedPair.asset);
+    const decimals0 = isToken0Asset ? 18 : 6;
+    const decimals1 = isToken0Asset ? 6 : 18;
     const priceToken1PerToken0 = price > 0 ? price : 0;
     const currentTickForSwap = priceToken1PerToken0 > 0 && pool?.tickSpacing != null ? priceToTick(priceToken1PerToken0) : null;
     let amountIn: bigint;
     let swapToken0ForToken1: boolean;
     if (currentTickForSwap != null && price > 0 && pool?.tickSpacing != null) {
       const { lowerTick, upperTick } = getTicksForMintFromTicks(currentTickForSwap, tickRangeHalf, pool.tickSpacing);
-      const ratio = getAmountsRatioForRange(priceToken1PerToken0, lowerTick, upperTick, 18, 6);
+      const ratio = getAmountsRatioForRange(priceToken1PerToken0, lowerTick, upperTick, 0, 0);
       if (Number.isFinite(ratio) && ratio > 0 && ratio !== Infinity) {
-        const out = getSwapAmountForProportion(amount0, amount1, ratio, 18, 6, priceToken1PerToken0);
+        const out = getSwapAmountForProportion(amount0, amount1, ratio, decimals0, decimals1, priceToken1PerToken0);
         amountIn = out.amountIn;
         swapToken0ForToken1 = out.swapToken0ForToken1;
       } else {
@@ -1720,28 +1913,24 @@ export default function Home() {
             <button
               type="button"
               className="btn btnPrimary"
-              onClick={() => (needsSwap ? handleDoSwapClick() : handleNoSwapGoToMint())}
-              disabled={swapPending || createMutation.isPending || !address || !selectedPool?.network || !pendingAmount0Desired || !pendingAmount1Desired || (needsSwap && !publicClient)}
+              onClick={() => handleDoSwapClick()}
+              disabled={swapPending || createMutation.isPending || mintPending || !address || !selectedPool?.network || !pendingAmount0Desired || !pendingAmount1Desired || (needsSwap && !publicClient)}
             >
-              {swapPending ? t('doSwap.signing') : createMutation.isPending ? t('confirm.creating') : needsSwap ? t('doSwap.execute') : t('doSwap.nextMint')}
+              {swapPending
+                ? t('doSwap.signing')
+                : createMutation.isPending
+                ? t('confirm.creating')
+                : mintPending
+                ? t('mintPosition.signing')
+                : t('mintPosition.button')}
             </button>
           )}
-          <button type="button" className="btn btnSecondary" onClick={() => setStep('delegate')} disabled={swapPending || createMutation.isPending || needsSwap}>
-            {t('openPosition.skipToDelegate')}
-          </button>
-          <button type="button" className="btn btnGhost" onClick={() => setStep('confirm')} disabled={swapPending || createMutation.isPending}>
+          <button type="button" className="btn btnGhost" onClick={() => setStep('confirm')} disabled={swapPending || createMutation.isPending || mintPending}>
             {tActions('back')}
-          </button>
-          <button
-            type="button"
-            className="btn btnGhost"
-            onClick={() => { queryClient.invalidateQueries({ queryKey: ['positions', address] }); setStep('connect'); }}
-            disabled={swapPending || createMutation.isPending}
-          >
-            {t('delegate.skipViewPositions')}
           </button>
         </div>
         {swapError && <p className="textError" style={{ marginTop: 12 }}>{swapError}</p>}
+        {mintError && <p className="textError" style={{ marginTop: 12 }}>{mintError}</p>}
       </main>
     );
   }
@@ -1766,9 +1955,6 @@ export default function Home() {
           >
             {mintPending ? t('mintPosition.signing') : t('mintPosition.button')}
           </button>
-          <button type="button" className="btn btnSecondary" onClick={() => setStep('delegate')} disabled={mintPending}>
-            {t('openPosition.skipToDelegate')}
-          </button>
           <button
             type="button"
             className="btn btnGhost"
@@ -1779,14 +1965,6 @@ export default function Home() {
             disabled={mintPending}
           >
             {tActions('back')}
-          </button>
-          <button
-            type="button"
-            className="btn btnGhost"
-            onClick={() => { queryClient.invalidateQueries({ queryKey: ['positions', address] }); setStep('connect'); }}
-            disabled={mintPending}
-          >
-            {t('delegate.skipViewPositions')}
           </button>
         </div>
         {mintError && <p className="textError" style={{ marginTop: 12 }}>{mintError}</p>}
