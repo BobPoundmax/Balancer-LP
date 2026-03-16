@@ -1,4 +1,22 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+type ApiErrorPayload = {
+  error?: string;
+  code?: string;
+  requiredAction?: string;
+  smartAccountAddress?: string;
+  chainId?: number;
+};
+
+function formatApiError(payload: ApiErrorPayload, fallback: string): string {
+  const base = payload.error ?? fallback;
+  const hints: string[] = [];
+  if (payload.code === 'AA_PREFUND_REQUIRED' && payload.smartAccountAddress) {
+    const chainSuffix = payload.chainId != null ? ` on chain ${payload.chainId}` : '';
+    hints.push(`Fund smart account ${payload.smartAccountAddress}${chainSuffix}`);
+  }
+  if (payload.requiredAction) hints.push(payload.requiredAction);
+  return hints.length > 0 ? `${base} Required: ${hints.join('. ')}` : base;
+}
 
 /** When running inside Telegram Web App, returns initData for API verification (optional). */
 function getTelegramInitDataHeader(): Record<string, string> {
@@ -21,6 +39,24 @@ export async function getConfig(chainId?: number): Promise<{ bundlerUrlByChainId
   const params = chainId != null ? `?chainId=${chainId}` : '';
   const r = await fetch(`${API_BASE}/api/config${params}`);
   if (!r.ok) throw new Error('Failed to fetch config');
+  return r.json();
+}
+
+export async function preflightAAGas(body: {
+  chainId: number;
+  walletAddress?: string;
+  smartAccountAddress?: string;
+  requireSmartAccount?: boolean;
+}): Promise<{ ok: boolean; code: string; mode: string; message: string; requiredAction?: string; smartAccountAddress?: string; nativeBalanceWei?: string; chainId?: number }> {
+  const r = await fetch(`${API_BASE}/api/aa/preflight`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getTelegramInitDataHeader() },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) {
+    const e = (await r.json().catch(() => ({}))) as ApiErrorPayload;
+    throw new Error(formatApiError(e, 'AA preflight failed'));
+  }
   return r.json();
 }
 
@@ -159,8 +195,8 @@ export async function delegateStrategy(strategyId: string, payload?: DelegatePay
     body: JSON.stringify(payload ?? {}),
   });
   if (!r.ok) {
-    const e = await r.json().catch(() => ({}));
-    throw new Error((e as { error?: string }).error ?? 'Failed to record delegation');
+    const e = (await r.json().catch(() => ({}))) as ApiErrorPayload;
+    throw new Error(formatApiError(e, 'Failed to record delegation'));
   }
   return r.json();
 }
@@ -240,8 +276,8 @@ export async function enableTracking(body: {
     body: JSON.stringify(body),
   });
   if (!r.ok) {
-    const e = await r.json().catch(() => ({}));
-    throw new Error((e as { error?: string }).error ?? 'Failed to enable tracking');
+    const e = (await r.json().catch(() => ({}))) as ApiErrorPayload;
+    throw new Error(formatApiError(e, 'Failed to enable tracking'));
   }
   return r.json();
 }

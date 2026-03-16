@@ -116,6 +116,170 @@ const FALLBACK_DECIMALS_BY_SYMBOL: Record<string, number> = {
   ETH: 18,
   WBTC: 8,
 };
+const CHAIN_BUNDLER_ENV: Record<number, string> = {
+  42161: 'ARBITRUM_BUNDLER_URL',
+  8453: 'BASE_BUNDLER_URL',
+  10: 'OPTIMISM_BUNDLER_URL',
+  137: 'POLYGON_BUNDLER_URL',
+};
+const CHAIN_PAYMASTER_ENV: Record<number, string> = {
+  42161: 'ARBITRUM_PAYMASTER_URL',
+  8453: 'BASE_PAYMASTER_URL',
+  10: 'OPTIMISM_PAYMASTER_URL',
+  137: 'POLYGON_PAYMASTER_URL',
+};
+type AAGasMode = 'sponsored' | 'prefund' | 'auto';
+type AAPreflightCode =
+  | 'AA_OK_SPONSORED'
+  | 'AA_OK_PREFUND'
+  | 'AA_PREFUND_CHECK_DEFERRED'
+  | 'AA_BUNDLER_MISSING'
+  | 'AA_PAYMASTER_MISSING'
+  | 'AA_PREFUND_REQUIRED'
+  | 'AA_PREFUND_UNKNOWN_SMART_ACCOUNT'
+  | 'AA_PREFLIGHT_RPC_ERROR';
+type AAPreflightResult = {
+  ok: boolean;
+  code: AAPreflightCode;
+  mode: AAGasMode;
+  chainId: number;
+  message: string;
+  requiredAction?: string;
+  smartAccountAddress?: string;
+  nativeBalanceWei?: string;
+};
+
+function getAAGasMode(): AAGasMode {
+  const raw = (process.env.AA_GAS_MODE ?? 'auto').trim().toLowerCase();
+  if (raw === 'sponsored' || raw === 'prefund' || raw === 'auto') return raw;
+  return 'auto';
+}
+
+function getPaymasterUrlForChain(chainId: number): string | undefined {
+  const perChainEnv = CHAIN_PAYMASTER_ENV[chainId];
+  const perChain = perChainEnv ? process.env[perChainEnv]?.trim() : undefined;
+  if (perChain) return perChain;
+  const fallback = process.env.BICONOMY_PAYMASTER_URL?.trim();
+  return fallback ? fallback : undefined;
+}
+
+function getPaymasterRequiredAction(chainId: number): string {
+  const perChainEnv = CHAIN_PAYMASTER_ENV[chainId];
+  if (perChainEnv) {
+    return `Set ${perChainEnv} (preferred) or BICONOMY_PAYMASTER_URL, or switch AA_GAS_MODE to auto/prefund`;
+  }
+  return 'Set BICONOMY_PAYMASTER_URL or switch AA_GAS_MODE to auto/prefund';
+}
+
+function resolveBundlerUrlForChain(chainId: number): string | undefined {
+  const envKey = CHAIN_BUNDLER_ENV[chainId];
+  const perChain = envKey ? process.env[envKey] : undefined;
+  return perChain ?? process.env.BUNDLER_URL ?? process.env.BICONOMY_BUNDLER_URL ?? undefined;
+}
+
+async function runAAPreflight(params: {
+  chainId: number;
+  rpcUrl: string;
+  smartAccountAddress?: string;
+  requireSmartAccount?: boolean;
+}): Promise<AAPreflightResult> {
+  const { chainId, rpcUrl, smartAccountAddress, requireSmartAccount = false } = params;
+  const mode = getAAGasMode();
+  const bundlerUrl = resolveBundlerUrlForChain(chainId);
+  if (!bundlerUrl) {
+    return {
+      ok: false,
+      code: 'AA_BUNDLER_MISSING',
+      mode,
+      chainId,
+      message: `No Biconomy bundler URL for chain ${chainId}`,
+      requiredAction: `Configure ${CHAIN_BUNDLER_ENV[chainId] ?? 'BUNDLER_URL'} in .env`,
+      smartAccountAddress,
+    };
+  }
+
+  const paymasterUrl = getPaymasterUrlForChain(chainId);
+  if (mode === 'sponsored' && !paymasterUrl) {
+    return {
+      ok: false,
+      code: 'AA_PAYMASTER_MISSING',
+      mode,
+      chainId,
+      message: `AA_GAS_MODE is sponsored but paymaster URL is not configured for chain ${chainId}`,
+      requiredAction: getPaymasterRequiredAction(chainId),
+      smartAccountAddress,
+    };
+  }
+
+  const sponsorshipEnabled = mode !== 'prefund' && !!paymasterUrl;
+  if (sponsorshipEnabled) {
+    return {
+      ok: true,
+      code: 'AA_OK_SPONSORED',
+      mode,
+      chainId,
+      message: 'Sponsorship path configured (bundler + paymaster)',
+      smartAccountAddress,
+    };
+  }
+
+  if (!smartAccountAddress) {
+    if (!requireSmartAccount) {
+      return {
+        ok: true,
+        code: 'AA_PREFUND_CHECK_DEFERRED',
+        mode,
+        chainId,
+        message: 'Smart account address is not available yet; prefund check is deferred until session is created',
+        requiredAction: 'Run preflight again with smartAccountAddress after creating Biconomy session',
+      };
+    }
+    return {
+      ok: false,
+      code: 'AA_PREFUND_UNKNOWN_SMART_ACCOUNT',
+      mode,
+      chainId,
+      message: 'Smart account address is missing, cannot verify native prefund requirement',
+      requiredAction: 'Provide smartAccountAddress from Biconomy session creation before enabling tracking',
+    };
+  }
+
+  try {
+    const provider = new JsonRpcProvider(rpcUrl);
+    const nativeBalance = await provider.getBalance(smartAccountAddress);
+    if (nativeBalance <= 0n) {
+      return {
+        ok: false,
+        code: 'AA_PREFUND_REQUIRED',
+        mode,
+        chainId,
+        message: `AA21 risk: smart account ${smartAccountAddress} has zero native balance`,
+        requiredAction: 'Fund smart account with native token for gas or configure paymaster sponsorship',
+        smartAccountAddress,
+        nativeBalanceWei: nativeBalance.toString(),
+      };
+    }
+    return {
+      ok: true,
+      code: 'AA_OK_PREFUND',
+      mode,
+      chainId,
+      message: `Prefund mode ready; smart account has native balance (${nativeBalance.toString()} wei)`,
+      smartAccountAddress,
+      nativeBalanceWei: nativeBalance.toString(),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'AA_PREFLIGHT_RPC_ERROR',
+      mode,
+      chainId,
+      message: `Failed to verify smart account prefund balance: ${err instanceof Error ? err.message : String(err)}`,
+      requiredAction: 'Check RPC URL availability for selected chain',
+      smartAccountAddress,
+    };
+  }
+}
 
 function getFallbackTokenDecimals(symbol?: string): number | null {
   if (!symbol) return null;
@@ -172,8 +336,22 @@ async function getWalletStrategiesMapped(walletAddress: string, includeInactive:
     const pos = s.positions[0];
     const snap = s.snapshots[0];
     const depositValue = pos?.depositValue != null ? Number(pos.depositValue) : null;
-    const positionValue = snap?.positionValue != null ? Number(snap.positionValue) : null;
-    const fees = snap?.fees != null ? Number(snap.fees) : null;
+    const price = priceByKey.get(`${s.pool.network.chainId}:${s.pool.poolAddress}`);
+    const currentPrice = price != null ? Number(price) : null;
+    const amount0 = pos?.amount0 != null ? Number(pos.amount0) : null;
+    const amount1 = pos?.amount1 != null ? Number(pos.amount1) : null;
+    const estimatedPositionValue =
+      currentPrice != null && amount0 != null && amount1 != null ? amount0 * currentPrice + amount1 : null;
+    const positionValue =
+      snap?.positionValue != null
+        ? Number(snap.positionValue)
+        : estimatedPositionValue;
+    const fees =
+      snap?.fees != null
+        ? Number(snap.fees)
+        : positionValue != null
+        ? 0
+        : null;
     const strategyPnl =
       depositValue != null && positionValue != null && fees != null
         ? positionValue + fees - depositValue
@@ -182,11 +360,6 @@ async function getWalletStrategiesMapped(walletAddress: string, includeInactive:
     let holdBenchmark: number | null = null;
     let pureIl: number | null = null;
     let netVsHold: number | null = null;
-
-    const price = priceByKey.get(`${s.pool.network.chainId}:${s.pool.poolAddress}`);
-    const currentPrice = price != null ? Number(price) : null;
-    const amount0 = pos?.amount0 != null ? Number(pos.amount0) : null;
-    const amount1 = pos?.amount1 != null ? Number(pos.amount1) : null;
 
     if (currentPrice != null && amount0 != null && amount1 != null) {
       holdBenchmark = amount0 * currentPrice + amount1;
@@ -451,12 +624,6 @@ server.get('/', async () => ({
 server.get('/health', async () => ({ ok: true }));
 
 /** GET /api/config — public config for Mini App (e.g. Biconomy bundler URL per chain). */
-const CHAIN_BUNDLER_ENV: Record<number, string> = {
-  42161: 'ARBITRUM_BUNDLER_URL',
-  8453: 'BASE_BUNDLER_URL',
-  10: 'OPTIMISM_BUNDLER_URL',
-  137: 'POLYGON_BUNDLER_URL',
-};
 server.get<{ Querystring: { chainId?: string } }>('/api/config', async (req, reply) => {
   const chainIdParam = req.query.chainId;
   const bundlerUrlByChainId: Record<string, string> = {};
@@ -481,6 +648,50 @@ server.get<{ Querystring: { chainId?: string } }>('/api/config', async (req, rep
     }
   }
   return reply.send({ bundlerUrlByChainId });
+});
+
+server.post<{
+  Body: { chainId: number; walletAddress?: string; smartAccountAddress?: string; requireSmartAccount?: boolean };
+}>('/api/aa/preflight', async (req, reply) => {
+  const { chainId, walletAddress, smartAccountAddress, requireSmartAccount = false } = req.body;
+  if (!Number.isInteger(chainId)) {
+    return reply.status(400).send({ error: 'chainId must be an integer' });
+  }
+  const network = await prisma.network.findUnique({
+    where: { chainId },
+    select: { rpcUrl: true },
+  });
+  if (!network) {
+    return reply.status(404).send({ error: `Unsupported chainId ${chainId}` });
+  }
+
+  let resolvedSmartAccountAddress = smartAccountAddress;
+  if (!resolvedSmartAccountAddress && walletAddress) {
+    const wallet = await prisma.wallet.findFirst({
+      where: { address: { equals: walletAddress, mode: 'insensitive' } },
+      select: { smartAccountAddress: true },
+    });
+    resolvedSmartAccountAddress = wallet?.smartAccountAddress ?? undefined;
+  }
+
+  const preflight = await runAAPreflight({
+    chainId,
+    rpcUrl: network.rpcUrl,
+    smartAccountAddress: resolvedSmartAccountAddress,
+    requireSmartAccount,
+  });
+  if (!preflight.ok) {
+    return reply.status(400).send({
+      error: preflight.message,
+      code: preflight.code,
+      requiredAction: preflight.requiredAction,
+      mode: preflight.mode,
+      chainId: preflight.chainId,
+      smartAccountAddress: preflight.smartAccountAddress,
+      nativeBalanceWei: preflight.nativeBalanceWei,
+    });
+  }
+  return reply.send(preflight);
 });
 
 server.get('/api/networks', async () => {
@@ -1209,6 +1420,24 @@ server.post<{
       return reply.status(500).send({ error: 'Failed to save session data for execution worker' });
     }
 
+    const preflight = await runAAPreflight({
+      chainId,
+      rpcUrl: openPosition.pool.network.rpcUrl,
+      smartAccountAddress: smartAccountAddress ?? wallet.smartAccountAddress ?? undefined,
+      requireSmartAccount: true,
+    });
+    if (!preflight.ok) {
+      return reply.status(400).send({
+        error: preflight.message,
+        code: preflight.code,
+        requiredAction: preflight.requiredAction,
+        mode: preflight.mode,
+        chainId: preflight.chainId,
+        smartAccountAddress: preflight.smartAccountAddress,
+        nativeBalanceWei: preflight.nativeBalanceWei,
+      });
+    }
+
     return reply.send({
       ok: true,
       strategyId: strategy.id,
@@ -1240,7 +1469,11 @@ server.post<{
     const { signedMessage, delegationPayload, sessionData, signersData, smartAccountAddress, amount0Desired, amount1Desired } = req.body;
     const strategy = await prisma.strategy.findUnique({
       where: { id: strategyId },
-      include: { wallet: true, positions: { take: 1 } },
+      include: {
+        wallet: true,
+        positions: { take: 1 },
+        pool: { include: { network: { select: { chainId: true, rpcUrl: true } } } },
+      },
     });
     if (!strategy) return reply.status(404).send({ error: 'Strategy not found' });
     if (req.telegramUser) {
@@ -1272,6 +1505,24 @@ server.post<{
         server.log.error({ err, strategyId }, 'Failed to save Biconomy session');
         return reply.status(500).send({ error: 'Failed to save session data for execution worker' });
       }
+    }
+
+    const preflight = await runAAPreflight({
+      chainId: strategy.pool.network.chainId,
+      rpcUrl: strategy.pool.network.rpcUrl,
+      smartAccountAddress: smartAccountAddress ?? strategy.wallet.smartAccountAddress ?? undefined,
+      requireSmartAccount: true,
+    });
+    if (!preflight.ok) {
+      return reply.status(400).send({
+        error: preflight.message,
+        code: preflight.code,
+        requiredAction: preflight.requiredAction,
+        mode: preflight.mode,
+        chainId: preflight.chainId,
+        smartAccountAddress: preflight.smartAccountAddress,
+        nativeBalanceWei: preflight.nativeBalanceWei,
+      });
     }
 
     return { ok: true, message: 'Delegation recorded; strategy ready for automated rebalancing' };

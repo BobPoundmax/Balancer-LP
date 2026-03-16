@@ -95,7 +95,41 @@ Without **Biconomy** bundler URL(s) configured in `.env`, the **Execution Worker
 To open and manage real positions:
 
 1. Add per-network bundler URLs in `.env` (e.g. `ARBITRUM_BUNDLER_URL`, `BASE_BUNDLER_URL`, `OPTIMISM_BUNDLER_URL`, `POLYGON_BUNDLER_URL` — see `.env.example`). Use the same path for `BICONOMY_SESSION_STORAGE_PATH` on both API and execution-worker (default `./sessionStorageData`).
-2. **Session signer:** Each user must sign a Biconomy session once (in the Mini App or via a script). The signed session data is stored in the database (`Wallet.biconomySessionData`, `Wallet.biconomySignersData`) and optionally under `BICONOMY_SESSION_STORAGE_PATH`. The execution worker loads session from the DB and syncs it to the session storage path before creating the Biconomy client. If you see **"Session signer is not provided"**, no session has been saved for that wallet. The Mini App should: (1) create a Biconomy session (user signs in their wallet once), (2) send the resulting `sessionData` and `signersData` to `POST /api/strategy/:id/delegate` with body `{ sessionData, signersData }`. The API saves them to the Wallet record and to the session storage path. Until the Mini App implements Biconomy session creation, you can create and store the session by other means (e.g. a script that uses Biconomy SDK and then calls the delegate API with the session payload).
+2. Configure `AA_GAS_MODE`:
+   - `auto` (default): use paymaster only when `BICONOMY_PAYMASTER_URL` is set; otherwise smart account native prefund is required.
+   - `sponsored`: require working paymaster for target chain (`ARBITRUM_PAYMASTER_URL` / `BASE_PAYMASTER_URL` / `OPTIMISM_PAYMASTER_URL` / `POLYGON_PAYMASTER_URL`, or fallback `BICONOMY_PAYMASTER_URL`), fail fast if missing.
+   - `prefund`: never use paymaster; smart account must hold native token for gas.
+   - For production and to avoid `AA21 didn't pay prefund` surprises, prefer `AA_GAS_MODE=sponsored`.
+3. **Session signer:** Each user must sign a Biconomy session once (in the Mini App or via a script). The signed session data is stored in the database (`Wallet.biconomySessionData`, `Wallet.biconomySignersData`) and optionally under `BICONOMY_SESSION_STORAGE_PATH`. The execution worker loads session from the DB and syncs it to the session storage path before creating the Biconomy client. If you see **"Session signer is not provided"**, no session has been saved for that wallet. The Mini App should: (1) create a Biconomy session (user signs in their wallet once), (2) send the resulting `sessionData` and `signersData` to `POST /api/strategy/:id/delegate` with body `{ sessionData, signersData }`. The API saves them to the Wallet record and to the session storage path. Until the Mini App implements Biconomy session creation, you can create and store the session by other means (e.g. a script that uses Biconomy SDK and then calls the delegate API with the session payload).
+
+### Background rebalance readiness checklist
+
+Before enabling auto-rebalance in staging/production, verify:
+
+1. **Services are running:** API, price-engine, strategy-engine, execution-worker, PostgreSQL, Redis.
+2. **Chain config is complete:** RPC URLs + bundler URL for each active chain.
+3. **Gas path is valid:** paymaster URL is configured for each active chain when `AA_GAS_MODE=sponsored`; otherwise smart account has native gas prefund.
+4. **Session is present:** `WalletSession` or `Wallet` contains `biconomySessionData` and `biconomySignersData` for the target wallet/chain.
+5. **Price feed freshness:** `pool_prices` has current entries for active pools, otherwise rebalance is skipped or fails.
+6. **Queue health:** `lp-jobs` is consumed by execution-worker (no stuck pending backlog).
+
+You can run API preflight before delegation/enable-tracking:
+
+- `POST /api/aa/preflight` with `{ chainId, walletAddress?, smartAccountAddress?, requireSmartAccount? }`
+- For pre-session config check use `requireSmartAccount: false` (or omit it).
+- For strict validation before enabling tracking use `requireSmartAccount: true` with `smartAccountAddress`.
+- If preflight fails with prefund requirement, fund the smart account or configure sponsorship to avoid AA21 (`didn't pay prefund`).
+
+### Quick AA21 verification (manual rebalance)
+
+1. Set `.env`: `AA_GAS_MODE=sponsored` and configure paymaster URL for the target chain (`<CHAIN>_PAYMASTER_URL` or `BICONOMY_PAYMASTER_URL` fallback).
+2. Run preflight:
+   - `POST /api/aa/preflight` with `{ "chainId": <id>, "smartAccountAddress": "0x...", "requireSmartAccount": true }`.
+   - Expect `ok: true` and `code: "AA_OK_SPONSORED"`.
+3. Trigger manual rebalance for an existing tracked position (`POST /api/strategy/rebalance` or "Rebalance now" in Mini App).
+4. Validate outcome:
+   - Rebalance job reaches `completed`, no `AA21` / `didn't pay prefund` in worker logs.
+   - If paymaster is misconfigured, request must fail early with `AA_PAYMASTER_MISSING` (not runtime AA21).
 
 ### Wallets (Trust Wallet, Phantom, etc.)
 

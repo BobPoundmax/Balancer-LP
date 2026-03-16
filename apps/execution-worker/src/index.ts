@@ -10,9 +10,10 @@ import { config } from 'dotenv';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 config({ path: path.join(path.resolve(__dirname, '..', '..', '..'), '.env') });
 import { Worker, Job } from 'bullmq';
-import { JsonRpcProvider } from 'ethers';
+import { Contract, JsonRpcProvider, formatUnits } from 'ethers';
 import { PrismaClient } from 'api/prisma';
 import { createBiconomyOrStubProvider } from './BiconomyExecutionProvider.js';
+import { AAGasPrefundRequiredError } from './BiconomyExecutionProvider.js';
 import { encodeApprove, encodeExactInputSingle, getSqrtPriceLimitForSwap } from '@balancer-lp/blockchain';
 import { getTicksFromTickCount } from '@balancer-lp/shared';
 import {
@@ -39,6 +40,82 @@ const connection = {
 };
 
 const prisma = new PrismaClient();
+const ERC20_DECIMALS_ABI = ['function decimals() view returns (uint8)'] as const;
+const FALLBACK_DECIMALS_BY_SYMBOL: Record<string, number> = {
+  USDC: 6,
+  USDT: 6,
+  WETH: 18,
+  ETH: 18,
+  WBTC: 8,
+};
+
+function normalizeSymbol(symbol?: string | null): string | null {
+  if (!symbol) return null;
+  return symbol.trim().toUpperCase();
+}
+
+async function resolveTokenDecimals(
+  provider: JsonRpcProvider,
+  tokenAddress: string,
+  tokenSymbol?: string | null
+): Promise<number> {
+  try {
+    const erc20 = new Contract(tokenAddress, ERC20_DECIMALS_ABI, provider);
+    return Number(await erc20.decimals());
+  } catch {
+    const symbol = normalizeSymbol(tokenSymbol);
+    if (symbol && FALLBACK_DECIMALS_BY_SYMBOL[symbol] != null) {
+      return FALLBACK_DECIMALS_BY_SYMBOL[symbol];
+    }
+    return 18;
+  }
+}
+
+async function buildPositionMetrics(args: {
+  provider: JsonRpcProvider;
+  token0Address: string;
+  token1Address: string;
+  token0Symbol?: string | null;
+  token1Symbol?: string | null;
+  amount0Wei: bigint;
+  amount1Wei: bigint;
+  currentPrice: number;
+}): Promise<{ amount0: string; amount1: string; depositValue: string | null }> {
+  const {
+    provider,
+    token0Address,
+    token1Address,
+    token0Symbol,
+    token1Symbol,
+    amount0Wei,
+    amount1Wei,
+    currentPrice,
+  } = args;
+  const [token0Decimals, token1Decimals] = await Promise.all([
+    resolveTokenDecimals(provider, token0Address, token0Symbol),
+    resolveTokenDecimals(provider, token1Address, token1Symbol),
+  ]);
+  const amount0 = formatUnits(amount0Wei, token0Decimals);
+  const amount1 = formatUnits(amount1Wei, token1Decimals);
+  const amount0Num = Number(amount0);
+  const amount1Num = Number(amount1);
+  const depositValue =
+    Number.isFinite(amount0Num) && Number.isFinite(amount1Num) && Number.isFinite(currentPrice)
+      ? String(amount0Num * currentPrice + amount1Num)
+      : null;
+  return { amount0, amount1, depositValue };
+}
+
+function toUserFacingWorkerError(err: unknown): string {
+  if (err instanceof AAGasPrefundRequiredError) {
+    return (
+      `Smart account needs native gas on chain ${err.chainId}. ` +
+      `Fund ${err.smartAccountAddress} or configure paymaster sponsorship.`
+    );
+  }
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
 
 async function getSessionFromDb(
   accountAddress: string,
@@ -236,12 +313,25 @@ export async function processMintFirstPosition(job: Job, strategyId: string): Pr
   if (!receipt) throw new Error(`Mint tx ${txHash} not mined`);
   const newTokenId = parseMintTokenIdFromReceipt(receipt, network.nonfungiblePositionManagerAddress);
   if (newTokenId === null) throw new Error(`Could not parse mint tokenId from tx ${txHash}`);
+  const metrics = await buildPositionMetrics({
+    provider,
+    token0Address: pool.token0Address,
+    token1Address: pool.token1Address,
+    token0Symbol: pool.token0Symbol,
+    token1Symbol: pool.token1Symbol,
+    amount0Wei: amount0Desired,
+    amount1Wei: amount1Desired,
+    currentPrice,
+  });
   await prisma.position.create({
     data: {
       strategyId: strategy.id,
       tokenId: String(newTokenId),
       lowerTick,
       upperTick,
+      amount0: metrics.amount0,
+      amount1: metrics.amount1,
+      depositValue: metrics.depositValue,
     },
   });
   console.log(`[ExecutionWorker] mint_first_position strategy=${strategyId} new tokenId=${newTokenId} tx=${txHash}`);
@@ -504,6 +594,16 @@ async function processRebalance(
 
   const newTokenId = parseMintTokenIdFromReceipt(receipt, npmAddress);
   if (newTokenId === null) throw new Error(`Could not parse mint tokenId from tx ${mintTxHash}`);
+  const metrics = await buildPositionMetrics({
+    provider,
+    token0Address: pool.token0Address,
+    token1Address: pool.token1Address,
+    token0Symbol: pool.token0Symbol,
+    token1Symbol: pool.token1Symbol,
+    amount0Wei: amount0,
+    amount1Wei: amount1,
+    currentPrice,
+  });
 
   await prisma.position.create({
     data: {
@@ -511,6 +611,9 @@ async function processRebalance(
       tokenId: String(newTokenId),
       lowerTick,
       upperTick,
+      amount0: metrics.amount0,
+      amount1: metrics.amount1,
+      depositValue: metrics.depositValue,
     },
   });
 
@@ -569,6 +672,26 @@ if (worker) {
   worker.on('completed', (job) => console.log(`[ExecutionWorker] Job ${job.id} completed`));
   worker.on('failed', async (job, err) => {
     console.error(`[ExecutionWorker] Job ${job?.id} failed:`, err);
+    if (job?.data?.type === 'rebalance' && job.data.strategyId) {
+      const maybePositionId = (job.data as { positionId?: string }).positionId;
+      const rebalanceJob = await prisma.rebalanceJob.findFirst({
+        where: {
+          strategyId: job.data.strategyId,
+          ...(maybePositionId ? { positionId: maybePositionId } : {}),
+          status: { in: ['pending', 'processing'] },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (rebalanceJob) {
+        await prisma.rebalanceJob.update({
+          where: { id: rebalanceJob.id },
+          data: {
+            status: 'failed',
+            error: toUserFacingWorkerError(err),
+          },
+        });
+      }
+    }
     if (job?.data?.strategyId) {
       const strategy = await prisma.strategy.findUnique({
         where: { id: job.data.strategyId },
@@ -579,7 +702,7 @@ if (worker) {
         const type = (job.data as { type?: string }).type ?? 'job';
         await notifyTelegram(
           telegramUserId,
-          `❌ <b>${type === 'mint_first_position' ? 'Mint position' : 'Rebalance'} failed</b>\nStrategy ${job.data.strategyId.slice(0, 8)}…\n${String(err?.message ?? err).slice(0, 200)}`
+          `❌ <b>${type === 'mint_first_position' ? 'Mint position' : 'Rebalance'} failed</b>\nStrategy ${job.data.strategyId.slice(0, 8)}…\n${toUserFacingWorkerError(err).slice(0, 200)}`
         );
       }
     }

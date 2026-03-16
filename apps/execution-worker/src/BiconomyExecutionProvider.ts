@@ -21,6 +21,15 @@ const CHAIN_BUNDLER_ENV: Record<number, string> = {
   10: 'OPTIMISM_BUNDLER_URL',
   137: 'POLYGON_BUNDLER_URL',
 };
+const CHAIN_PAYMASTER_ENV: Record<number, string> = {
+  42161: 'ARBITRUM_PAYMASTER_URL',
+  8453: 'BASE_PAYMASTER_URL',
+  10: 'OPTIMISM_PAYMASTER_URL',
+  137: 'POLYGON_PAYMASTER_URL',
+};
+
+type AAGasMode = 'sponsored' | 'prefund' | 'auto';
+const AA_GAS_MODE_VALUES = new Set<AAGasMode>(['sponsored', 'prefund', 'auto']);
 
 function getBundlerUrlForChain(chainId: number): string | undefined {
   const envKey = CHAIN_BUNDLER_ENV[chainId];
@@ -34,17 +43,100 @@ function hasAnyBundlerUrl(): boolean {
   return Object.values(CHAIN_BUNDLER_ENV).some((envKey) => process.env[envKey]);
 }
 
-const paymasterUrl =
-  process.env.BICONOMY_PAYMASTER_URL ?? undefined;
+function getPaymasterUrlForChain(chainId: number): string | undefined {
+  const envKey = CHAIN_PAYMASTER_ENV[chainId];
+  const perChain = envKey ? process.env[envKey] : undefined;
+  return perChain ?? process.env.BICONOMY_PAYMASTER_URL ?? undefined;
+}
+
+function getConfiguredPaymasterUrls(): string[] {
+  const urls = new Set<string>();
+  const fallback = process.env.BICONOMY_PAYMASTER_URL;
+  if (fallback) urls.add(fallback);
+  for (const envKey of Object.values(CHAIN_PAYMASTER_ENV)) {
+    const url = process.env[envKey];
+    if (url) urls.add(url);
+  }
+  return Array.from(urls);
+}
+
+function getPaymasterEnvHint(chainId: number): string {
+  const envKey = CHAIN_PAYMASTER_ENV[chainId];
+  return envKey ? `${envKey} (or BICONOMY_PAYMASTER_URL fallback)` : 'BICONOMY_PAYMASTER_URL';
+}
+
 const sessionStoragePath = process.env.BICONOMY_SESSION_STORAGE_PATH;
+const aaGasMode = getAAGasMode();
 
 export type GetSessionFromDb = (
   accountAddress: string,
   chainId: number
 ) => Promise<{ sessionData: unknown; signersData: unknown } | null>;
 
+export class AAGasPrefundRequiredError extends Error {
+  readonly code = 'AA_PREFUND_REQUIRED';
+  readonly chainId: number;
+  readonly smartAccountAddress: string;
+  readonly requiredAction = 'Fund smart account with native token or configure paymaster sponsorship';
+  readonly rawMessage: string;
+
+  constructor(params: { chainId: number; smartAccountAddress: string; rawMessage: string }) {
+    super(
+      `AA21 prefund required for smart account ${params.smartAccountAddress} on chain ${params.chainId}. ` +
+      'Fund this smart account with native token for gas, or configure a working paymaster.'
+    );
+    this.name = 'AAGasPrefundRequiredError';
+    this.chainId = params.chainId;
+    this.smartAccountAddress = params.smartAccountAddress;
+    this.rawMessage = params.rawMessage;
+  }
+}
+
+function getAAGasMode(): AAGasMode {
+  const raw = (process.env.AA_GAS_MODE ?? 'auto').trim().toLowerCase();
+  if (AA_GAS_MODE_VALUES.has(raw as AAGasMode)) return raw as AAGasMode;
+  console.warn(`[Biconomy] Unknown AA_GAS_MODE="${raw}", falling back to "auto"`);
+  return 'auto';
+}
+
+function normalizeErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
+
+function isAa21PrefundError(err: unknown): boolean {
+  const msg = normalizeErrorMessage(err);
+  return /AA21|didn't pay prefund|SmartAccountInsufficientFundsError/i.test(msg);
+}
+
+function validateAAGasConfig(): void {
+  const paymasterUrls = getConfiguredPaymasterUrls();
+  if (aaGasMode === 'sponsored' && paymasterUrls.length === 0) {
+    throw new Error(
+      'AA_GAS_MODE is "sponsored" but paymaster URL is not set. ' +
+      'Set BICONOMY_PAYMASTER_URL or per-chain ARBITRUM/BASE/OPTIMISM/POLYGON paymaster URL envs.'
+    );
+  }
+  for (const paymasterUrl of paymasterUrls) {
+    try {
+      const parsed = new URL(paymasterUrl);
+      if (!/^https?:$/.test(parsed.protocol)) {
+        throw new Error('Paymaster URL must use http/https');
+      }
+    } catch {
+      throw new Error(`Invalid BICONOMY_PAYMASTER_URL: "${paymasterUrl}"`);
+    }
+  }
+  if (aaGasMode === 'prefund') {
+    console.log('[Biconomy] AA_GAS_MODE=prefund: smart account native balance is expected for gas');
+  } else if (aaGasMode === 'auto' && paymasterUrls.length === 0) {
+    console.log('[Biconomy] AA_GAS_MODE=auto and no paymaster URL: using prefund mode for userOps');
+  }
+}
+
 export function createBiconomyOrStubProvider(options?: { getSessionFromDb?: GetSessionFromDb }): ExecutionProvider {
   if (hasAnyBundlerUrl()) {
+    validateAAGasConfig();
     console.log('[Biconomy] Bundler URL(s) present; using Biconomy adapter (real SDK)');
     return new BiconomyExecutionProvider(options);
   }
@@ -129,10 +221,21 @@ class BiconomyExecutionProvider implements ExecutionProvider {
         }
       }
     }
+    const paymasterUrl = getPaymasterUrlForChain(chainId);
+    if (aaGasMode === 'sponsored' && !paymasterUrl) {
+      throw new Error(
+        `AA_GAS_MODE is "sponsored" but paymaster URL is not configured for chain ${chainId}. ` +
+        `Set ${getPaymasterEnvHint(chainId)}.`
+      );
+    }
+    const effectiveGasMode = aaGasMode === 'prefund' || !paymasterUrl ? 'prefund' : 'sponsored';
+    console.log(
+      `[Biconomy] Creating session smart account client chainId=${chainId} account=${accountAddress} mode=${effectiveGasMode} paymaster=${paymasterUrl ? 'configured' : 'none'}`
+    );
     const config = {
       accountAddress: accountAddress as `0x${string}`,
       bundlerUrl,
-      paymasterUrl,
+      paymasterUrl: aaGasMode === 'prefund' ? undefined : paymasterUrl,
       chainId,
     };
     const sessionStorage = this.getSessionStorage(accountAddress, chainId);
@@ -167,7 +270,14 @@ class BiconomyExecutionProvider implements ExecutionProvider {
       }
       return { txHash: transactionHash };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = normalizeErrorMessage(err);
+      if (isAa21PrefundError(err)) {
+        throw new AAGasPrefundRequiredError({
+          chainId: params.chainId,
+          smartAccountAddress: params.from,
+          rawMessage: msg,
+        });
+      }
       if (/Session signer is not provided/i.test(msg)) {
         console.error(
           '[Biconomy] submitTransaction failed: Session signer is not provided. Complete the delegation step in the Mini App and ensure the session is stored where the worker can load it (see README).'
@@ -207,7 +317,14 @@ class BiconomyExecutionProvider implements ExecutionProvider {
       }
       return { txHash: transactionHash };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = normalizeErrorMessage(err);
+      if (isAa21PrefundError(err)) {
+        throw new AAGasPrefundRequiredError({
+          chainId: params.chainId,
+          smartAccountAddress: params.from,
+          rawMessage: msg,
+        });
+      }
       if (/Session signer is not provided/i.test(msg)) {
         console.error(
           '[Biconomy] submitBatch failed: Session signer is not provided. The worker needs a Biconomy session created and stored for this account. In the Mini App, complete the delegation step so a session is created; the session data must be persisted to the backend (same path as BICONOMY_SESSION_STORAGE_PATH) so the worker can load it. See README for details.'

@@ -23,6 +23,7 @@ import {
   closePosition,
   stopTrackingStrategy,
   enableTracking,
+  preflightAAGas,
 } from '../lib/api';
 import { ERC20_BALANCE_ABI } from '../lib/abis';
 import { createBiconomySession } from '../lib/biconomySession';
@@ -218,14 +219,23 @@ type OpenPositionsResponse = {
 
 function PositionCard({
   strategy,
+  trackedPosition,
   onSuccess,
   onManualRebalance,
 }: {
   strategy: StrategyItem;
+  trackedPosition?: Pick<
+    OpenPositionItem,
+    'lowerTick' | 'upperTick' | 'lowerPrice' | 'upperPrice' | 'currentPrice'
+  >;
   onSuccess: () => void;
   onManualRebalance?: (s: StrategyItem) => void;
 }) {
   const t = useTranslations('positionCard');
+  const fmt = (value: number | null | undefined, digits = 6) =>
+    value == null || Number.isNaN(value)
+      ? '—'
+      : Number(value).toLocaleString(undefined, { maximumFractionDigits: digits });
   const rebalanceMutation = useMutation({
     mutationFn: () =>
       rebalanceStrategy({
@@ -284,7 +294,7 @@ function PositionCard({
         )}
       </div>
       <p className="textMuted">
-        {t('rangeType', { range: strategy.rangePercent, type: strategy.strategyType })}
+        Range: ±{strategy.tickRangeHalf ?? 3} ticks | Type: {strategy.strategyType}
       </p>
       {!hasPosition && (
         <p className="textMuted" style={{ marginTop: 8 }}>
@@ -293,6 +303,19 @@ function PositionCard({
       )}
       {strategy.latestPosition && (
         <p className="textMuted">{t('positionTokenId')} {strategy.latestPosition.tokenId}</p>
+      )}
+      {trackedPosition && (
+        <>
+          <p className="textMuted">
+            Tick range: {trackedPosition.lowerTick} / {trackedPosition.upperTick}
+          </p>
+          <p className="textMuted">
+            Position range: {fmt(trackedPosition.lowerPrice)} / {fmt(trackedPosition.upperPrice)}
+          </p>
+          <p className="textMuted">
+            Current price: {fmt(trackedPosition.currentPrice)}
+          </p>
+        </>
       )}
       {strategy.metrics && (
         <div className="metrics">
@@ -373,6 +396,12 @@ function UntrackedPositionCard({
         token1Address: position.pool.token1Address,
         swapRouterAddress: position.pool.network.swapRouterAddress ?? undefined,
       });
+      await preflightAAGas({
+        chainId,
+        walletAddress,
+        smartAccountAddress: session.smartAccountAddress,
+        requireSmartAccount: true,
+      });
       return enableTracking({
         walletAddress,
         chainId: position.chainId,
@@ -452,6 +481,7 @@ export default function Home() {
   const [pendingAmount0Desired, setPendingAmount0Desired] = useState<string | null>(null);
   const [pendingAmount1Desired, setPendingAmount1Desired] = useState<string | null>(null);
   const [isSigningSession, setIsSigningSession] = useState(false);
+  const [delegateError, setDelegateError] = useState<string | null>(null);
 
   const { address, isConnected } = useAccount();
   const { connect, connectors, isPending: isConnectPending } = useConnect();
@@ -913,6 +943,7 @@ export default function Home() {
                             <li key={`${item.chainId}-${item.tokenId}`}>
                               <PositionCard
                                 strategy={item.strategy as StrategyItem}
+                                trackedPosition={item}
                                 onSuccess={() => queryClient.invalidateQueries({ queryKey: ['openPositions', address] })}
                                 onManualRebalance={handleManualRebalance}
                               />
@@ -1992,6 +2023,7 @@ export default function Home() {
 
   const handleDelegateClick = async () => {
     if (!createdStrategyId) return;
+    setDelegateError(null);
     const pool = selectedPool as {
       token0Address?: string;
       token1Address?: string;
@@ -2024,6 +2056,12 @@ export default function Home() {
           token1Address,
           swapRouterAddress: pool.network!.swapRouterAddress ?? undefined,
         });
+        await preflightAAGas({
+          chainId,
+          walletAddress: address ?? undefined,
+          smartAccountAddress: result.smartAccountAddress,
+          requireSmartAccount: true,
+        });
         delegateMutation.mutate({
           sessionData: result.sessionData,
           signersData: result.signersData,
@@ -2034,12 +2072,17 @@ export default function Home() {
         return;
       } catch (err) {
         console.error('Biconomy session creation failed', err);
-        delegateMutation.mutate({ amount0Desired: pendingAmount0Desired ?? undefined, amount1Desired: pendingAmount1Desired ?? undefined });
+        setDelegateError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to create Biconomy session. Delegation is blocked until session is created.'
+        );
       } finally {
         setIsSigningSession(false);
       }
+      return;
     }
-    delegateMutation.mutate({ amount0Desired: pendingAmount0Desired ?? undefined, amount1Desired: pendingAmount1Desired ?? undefined });
+    setDelegateError('Wallet or pool context is not ready for Biconomy session creation. Reconnect wallet and try again.');
   };
 
   if (step === 'doSwap') {
@@ -2200,6 +2243,7 @@ export default function Home() {
         {delegateMutation.isError && (
           <p className="textError">{(delegateMutation.error as Error).message}</p>
         )}
+        {delegateError && <p className="textError">{delegateError}</p>}
       </main>
     );
   }

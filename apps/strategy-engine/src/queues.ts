@@ -10,7 +10,12 @@ const connection = {
 
 const lpQueue = new Queue('lp-jobs', {
   connection,
-  defaultJobOptions: { removeOnComplete: { count: 1000 }, removeOnFail: { count: 5000 } },
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: { type: 'exponential', delay: 60_000 },
+    removeOnComplete: { count: 1000 },
+    removeOnFail: { count: 5000 },
+  },
 });
 
 export async function addRebalanceJob(
